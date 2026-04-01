@@ -1,0 +1,474 @@
+<script>
+function setupPendingPackageTriggers() {
+  const statusElement = document.getElementById('triggerSetupStatus');
+  statusElement.textContent = 'Đang thiết lập...';
+  statusElement.className = 'ml-2 text-sm text-blue-600';
+  google.script.run
+    .withSuccessHandler(result => {
+      if (result.status === 'success') {
+        statusElement.textContent = 'Thiết lập thành công! Gói chờ sẽ tự động kích hoạt khi đến ngày.';
+        statusElement.className = 'ml-2 text-sm text-green-600';
+      } else {
+        statusElement.textContent = result.message || 'Có lỗi xảy ra khi thiết lập trigger.';
+        statusElement.className = 'ml-2 text-sm text-red-600';
+      }
+    })
+    .withFailureHandler(error => {
+      statusElement.textContent = error.message || 'Có lỗi xảy ra khi thiết lập trigger.';
+      statusElement.className = 'ml-2 text-sm text-red-600';
+    })
+    .setupPendingPackageTriggers();
+}
+
+
+function updatePendingPackageOptions() {
+  const type = document.getElementById('pendingTrainingType')?.value || 'NonPT';
+  const select = document.getElementById('pendingPackageCode');
+  if (!select) return;
+  const currentValue = select.value;
+  select.innerHTML = '';
+  select.add(new Option('Chọn gói', ''));
+  const pkgList = Array.isArray(packages) ? packages : [];
+  let filteredPackages;
+  if (type === 'NonPT') {
+    filteredPackages = pkgList.filter(p => p.type === 'Gym_NonPT');
+  } else {
+    filteredPackages = pkgList.filter(p => p.type === 'Gym_PT' && String(p.code || '').startsWith(type + ':'));
+  }
+  filteredPackages.forEach(p => {
+    if (p && p.code) {
+      const opt = new Option(`${p.code} - ${p.sessions} buổi - ${formatMoney(p.price, true)}`, p.code);
+      opt.dataset.sessions = p.sessions;
+      opt.dataset.price = p.price;
+      select.add(opt);
+    }
+  });
+  if (currentValue && [...select.options].some(o => o.value === currentValue)) {
+    select.value = currentValue;
+  } else {
+    select.value = '';
+  }
+  const pendingMonthEl = document.getElementById('pendingMonthCardFields');
+  if (pendingMonthEl) pendingMonthEl.classList.toggle('hidden', !type.startsWith('PT'));
+  const chk = document.getElementById('pendingIssueMonthCard'); if (chk) chk.checked = false;
+  const typeSel = document.getElementById('pendingMonthCardType'); if (typeSel) typeSel.value = 'PT';
+  updatePendingTotalPrice();
+}
+
+function updatePendingTotalPrice() {
+  const select = document.getElementById('pendingPackageCode');
+  if (!select) return;
+  const selected = select.selectedOptions[0];
+  const originalPrice = Number(selected?.dataset.price || '0');
+  const packageCode = select.value;
+  const el = document.getElementById('pendingTotalPrice');
+  const trainingType = document.getElementById('pendingTrainingType')?.value || 'NonPT';
+  const issueCard = document.getElementById('pendingIssueMonthCard')?.checked;
+  const seg = document.getElementById('pendingMonthCardSegment')?.value || 'chungCu';
+  
+  document.getElementById('pendingSessions').value = selected?.dataset.sessions || '';
+  if (el) el.value = formatMoney(originalPrice, true);
+  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+    setTotalWithMonthCard(originalPrice, 'pending');
+    return;
+  }
+  if (typeof currentPromotion !== 'undefined' && currentPromotion && currentPromotion.isActive && isPromotionStillValid() && packageCode) {
+    google.script.run
+      .withSuccessHandler(details => {
+        if (details.isEligible) {
+          setTotalWithMonthCard(details.finalPrice, 'pending');
+          const promoInfo = document.getElementById('pendingPromoInfo');
+          if (promoInfo) {
+            promoInfo.innerHTML = `
+              <div class="bg-green-50 border border-green-200 rounded p-2 mt-2">
+                <div class="flex items-center">
+                  <span class="text-red-600 font-bold mr-2">🎉 Khuyến mãi:</span>
+                  <span>${details.message}</span>
+                </div>
+                
+            `;
+            promoInfo.style.display = 'block';
+          }
+        } else {
+          const promoInfo = document.getElementById('pendingPromoInfo');
+          if (promoInfo) promoInfo.style.display = 'none';
+          setTotalWithMonthCard(originalPrice, 'pending');
+        }
+      })
+      .withFailureHandler(err => {
+        console.error('Lỗi tính khuyến mãi:', err);
+        setTotalWithMonthCard(originalPrice, 'pending');
+      })
+      .getPackagePromotionDetails(packageCode, originalPrice);
+  } else {
+    setTotalWithMonthCard(originalPrice, 'pending');
+  }
+}
+
+function togglePendingPTFields() {
+  const type = document.getElementById('pendingTrainingType').value;
+  const ptFields = document.getElementById('pendingPtFields');
+  const showPT = type && type.startsWith('PT');
+  if (showPT) {
+    ptFields.classList.remove('hidden');
+  } else {
+    ptFields.classList.add('hidden');
+  }
+  const ptGroupEl = document.getElementById('pendingPtGroupField');
+  const ptGroupInput = document.getElementById('pendingPtGroupId');
+  if (ptGroupEl) ptGroupEl.classList.toggle('hidden', !(type === 'PT2:1' || type === 'PT3:1'));
+  if (ptGroupInput && !(type === 'PT2:1' || type === 'PT3:1')) {
+    ptGroupInput.value = '';
+    ptGroupInput.readOnly = false;
+  }
+  const pendingMonthEl = document.getElementById('pendingMonthCardFields');
+  if (pendingMonthEl) pendingMonthEl.classList.toggle('hidden', !showPT);
+  updatePendingPackageOptions();
+}
+
+function generatePTGroupIdPending() {
+  const packageCode = document.getElementById('pendingPackageCode')?.value || '';
+  const trainingType = document.getElementById('pendingTrainingType')?.value || '';
+  const input = document.getElementById('pendingPtGroupId');
+  const today = new Date();
+  const dd = String(today.getDate()).padStart(2, '0');
+  const mm = String(today.getMonth() + 1).padStart(2, '0');
+  const yyyy = today.getFullYear();
+  const dateStr = `${dd}${mm}${yyyy}`;
+  const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
+  if (input) {
+    if (trainingType === 'PT1:1') {
+      input.value = 'PT1:1';
+      input.readOnly = true;
+    } else if (trainingType === 'PT2:1' || trainingType === 'PT3:1') {
+      if (!packageCode) return;
+      input.value = `${packageCode}_${dateStr}_${rand}`;
+      input.readOnly = false;
+    }
+  }
+}
+
+function searchStudentForPending() {
+  const studentId = document.getElementById('pendingSearchStudentId').value.trim();
+  const trainingType = document.getElementById('pendingSearchTrainingType').value;
+  if (!studentId) {
+    showError('pendingNotification', 'Vui lòng nhập mã học viên, tên hoặc SĐT');
+    return;
+  }
+  if (!trainingType) {
+    showError('pendingNotification', 'Vui lòng chọn hình thức tập');
+    return;
+  }
+  setButtonLoading('pendingSearchButton', true, 'Đang tìm...');
+  showLoading('pendingNotification', 'Đang tìm kiếm học viên...');
+  google.script.run
+    .withSuccessHandler(result => {
+      setButtonLoading('pendingSearchButton', false);
+      if (result.status === 'success') {
+        document.getElementById('pendingNotification').innerHTML = '';
+        const statusClass = result.isExpired ? 'bg-red-50 border-red-200' : 'bg-blue-50 border-blue-200';
+        const statusTextClass = result.isExpired ? 'text-red-800' : 'text-blue-800';
+        const statusIcon = result.isExpired ? '⚠️' : 'ℹ️';
+        document.getElementById('pendingStudentInfo').innerHTML = `
+          <div class="${statusClass} p-4 rounded-lg border">
+            <h3 class="text-lg font-semibold ${statusTextClass} mb-2">Thông tin học viên</h3>
+            <div class="grid grid-cols-2 gap-4 mb-3">
+              <div>
+                <p><strong>Mã HV:</strong> ${result.studentId}</p>
+                <p><strong>Họ tên:</strong> ${result.fullName}</p>
+                <p><strong>SĐT:</strong> ${formatPhoneNumber(result.phone)}</p>
+              </div>
+              <div>
+                <p><strong>Gói hiện tại:</strong> ${result.packageCode || 'Không có'}</p>
+                <p><strong>Ngày hết hạn:</strong> ${result.endDate || 'Không có'}</p>
+                <p><strong>Buổi còn lại:</strong> ${result.remainingSessions || 'Không có'}</p>
+              </div>
+            </div>
+            <div class="${statusClass.replace('50', '100')} p-3 rounded border-l-4 ${result.isExpired ? 'border-l-red-500' : 'border-l-blue-500'}">
+              <p class="${statusTextClass} font-medium">${statusIcon} ${result.message}</p>
+            </div>
+          </div>
+        `;
+        document.getElementById('pendingForm').classList.remove('hidden');
+        document.getElementById('pendingStudentId').value = result.studentId;
+        document.getElementById('pendingSheetName').value = result.sheetName;
+        document.getElementById('pendingTrainingType').value = trainingType;
+        updatePendingPackageOptions();
+        togglePendingPTFields();
+        google.script.run
+          .withSuccessHandler(card => {
+            const hint = document.getElementById('pendingMonthCardHint');
+            const fields = document.getElementById('pendingMonthCardFields');
+            if (fields) fields.classList.toggle('hidden', !(trainingType && trainingType.startsWith('PT')));
+            if (hint) {
+              if (card && card.exists) {
+                hint.classList.remove('hidden');
+                hint.textContent = card.isActive ? (`Có thẻ ${card.state} còn ${card.remain} buổi, hạn đến ${formatDDMMYYYY(card.endDate)}`) : 'Thẻ tháng đã hết hạn';
+              } else {
+                hint.classList.remove('hidden');
+                hint.textContent = 'Chưa có thẻ tháng';
+              }
+            }
+          })
+          .withFailureHandler(()=>{})
+          .getMonthCardStatus(result.studentId, trainingType);
+        const isPTPending = (trainingType && trainingType.startsWith('PT'));
+        const pendingTypeContainer = document.getElementById('pendingMonthCardTypeContainer');
+        const pendingTypeSel = document.getElementById('pendingMonthCardType');
+        const pendingIssueCb = document.getElementById('pendingIssueMonthCard');
+        if (pendingTypeSel) pendingTypeSel.value = 'PT';
+        if (pendingTypeContainer) pendingTypeContainer.style.display = isPTPending ? 'none' : '';
+        if (pendingIssueCb) pendingIssueCb.checked = true;
+        if (result.endDate && !result.isExpired) {
+          const endDate = new Date(result.endDate.split('/').reverse().join('-'));
+          const activationDate = new Date(endDate);
+          activationDate.setDate(activationDate.getDate() + 1);
+          const formattedDate = activationDate.toISOString().split('T')[0];
+          document.getElementById('pendingActivationDate').value = formattedDate;
+        } else {
+          document.getElementById('pendingActivationDate').value = '';
+        }
+        loadPendingPackages(result.studentId);
+      } else {
+        setButtonLoading('pendingSearchButton', false);
+        showError('pendingNotification', result.message || 'Không tìm thấy học viên');
+        document.getElementById('pendingStudentInfo').innerHTML = '';
+        document.getElementById('pendingForm').classList.add('hidden');
+        document.getElementById('pendingPackagesList').classList.add('hidden');
+      }
+    })
+    .withFailureHandler(error => {
+      setButtonLoading('pendingSearchButton', false);
+      showError('pendingNotification', error.message || error);
+      document.getElementById('pendingStudentInfo').innerHTML = '';
+      document.getElementById('pendingForm').classList.add('hidden');
+      document.getElementById('pendingPackagesList').classList.add('hidden');
+    })
+    .getStudentForPending(studentId, trainingType);
+}
+
+function loadPendingPackages(studentId) {
+  if (!studentId) return;
+  google.script.run
+    .withSuccessHandler(result => {
+      if (result.status === 'success' && result.pendingPackages && result.pendingPackages.length > 0) {
+        pendingPackages = result.pendingPackages;
+        document.getElementById('pendingPackagesList').classList.remove('hidden');
+        let setupTriggerButton = `
+          <div class="mb-4">
+            <button onclick="setupPendingPackageTriggers()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded">
+              <i class="fas fa-clock mr-2"></i>Thiết lập tự động kích hoạt gói chờ
+            </button>
+            <span id="triggerSetupStatus" class="ml-2 text-sm"></span>
+          </div>
+        `;
+        let tableHtml = `
+          ${setupTriggerButton}
+          <table class="min-w-full bg-white border border-gray-200">
+            <thead>
+              <tr>
+                <th class="py-2 px-4 border-b">Mã gói</th>
+                <th class="py-2 px-4 border-b">Loại gói</th>
+                <th class="py-2 px-4 border-b">Số buổi</th>
+                <th class="py-2 px-4 border-b">Giá</th>
+                <th class="py-2 px-4 border-b">Ngày đăng ký</th>
+                <th class="py-2 px-4 border-b">Ngày kích hoạt dự kiến</th>
+                <th class="py-2 px-4 border-b">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+        `;
+        result.pendingPackages.forEach((pkg, index) => {
+          tableHtml += `
+            <tr class="${index % 2 === 0 ? 'bg-gray-50' : 'bg-white'}">
+              <td class="py-2 px-4 border-b">${pkg.packageCode}</td>
+              <td class="py-2 px-4 border-b">${pkg.trainingType && pkg.trainingType.startsWith('PT') ? 'Huấn luyện viên riêng' : 'Tự tập'}</td>
+              <td class="py-2 px-4 border-b">${pkg.sessions}</td>
+              <td class="py-2 px-4 border-b">${pkg.price} VNĐ</td>
+              <td class="py-2 px-4 border-b">${pkg.registerDate}</td>
+              <td class="py-2 px-4 border-b">${pkg.expectedActivationDate || 'Tự động'}</td>
+              <td class="py-2 px-4 border-b">
+                <button onclick="activatePendingPackage('${pkg.id}')" class="bg-green-600 text-white px-2 py-1 rounded text-sm mr-1">Kích hoạt</button>
+                <button onclick="cancelPendingPackage('${pkg.id}')" class="bg-red-600 text-white px-2 py-1 rounded text-sm">Hủy</button>
+              </td>
+            </tr>
+          `;
+        });
+        tableHtml += `
+            </tbody>
+          </table>
+        `;
+        document.getElementById('pendingPackagesTable').innerHTML = tableHtml;
+      } else {
+        document.getElementById('pendingPackagesList').classList.add('hidden');
+      }
+    })
+    .withFailureHandler(error => {
+      console.error('Lỗi khi tải gói chờ kích hoạt:', error);
+      document.getElementById('pendingPackagesList').classList.add('hidden');
+    })
+    .getPendingPackages(studentId);
+}
+
+function submitPendingForm() {
+  const studentId = document.getElementById('pendingStudentId').value;
+  const sheetName = document.getElementById('pendingSheetName').value;
+  const trainingType = document.getElementById('pendingTrainingType').value;
+  const packageCode = document.getElementById('pendingPackageCode').value;
+  const sessions = document.getElementById('pendingSessions').value;
+  const price = document.getElementById('pendingPackageCode').selectedOptions[0]?.dataset.price || '0';
+  const ptCode = document.getElementById('pendingPtCode')?.value || '';
+  const expectedActivationDate = document.getElementById('pendingActivationDate').value;
+  const paymentStatus = document.getElementById('pendingPaymentStatus')?.value || 'Đã thanh toán';
+  const paymentMethod = paymentStatus === 'Chưa thanh toán'
+    ? ''
+    : (document.getElementById('pendingPaymentMethod')?.value || 'Tiền mặt');
+  const notes = document.getElementById('pendingNotes').value;
+  if (!packageCode) {
+    showError('pendingNotification', 'Vui lòng chọn gói đăng ký');
+    return;
+  }
+  if (trainingType && trainingType.startsWith('PT') && !ptCode) {
+    showError('pendingNotification', 'Vui lòng chọn huấn luyện viên');
+    return;
+  }
+  
+  setButtonLoading('pendingSubmitButton', true, 'Đang đăng ký...');
+  showLoading('pendingNotification', 'Đang đăng ký gói chờ kích hoạt...');
+  
+  const formData = {
+    studentId,
+    sheetName,
+    trainingType,
+    packageCode,
+    sessions,
+    price,
+    ptCode,
+    ptGroupId: document.getElementById('pendingPtGroupId')?.value || '',
+    issueMonthCard: document.getElementById('pendingIssueMonthCard')?.checked || false,
+    monthCardType: document.getElementById('pendingMonthCardType')?.value || '',
+    monthCardSegment: document.getElementById('pendingMonthCardSegment')?.value || 'chungCu',
+    expectedActivationDate,
+    paymentStatus,
+    paymentMethod,
+    cashPaid: parseMoney(document.getElementById('pendingCashPaid')?.value || '0'),
+    transferPaid: parseMoney(document.getElementById('pendingTransferPaid')?.value || '0'),
+    staff: (typeof getStaffName === 'function') ? getStaffName() : 'Lễ tân',
+    notes,
+    referrer: document.getElementById('pendingReferrer').value,
+    discountAmount: parseMoney(document.getElementById('pendingDiscountAmount').value || '0'),
+    discountPercent: parseFloat(document.getElementById('pendingDiscountPercent').value || '0')
+  };
+  google.script.run
+    .withSuccessHandler(result => {
+      setButtonLoading('pendingSubmitButton', false);
+      if (result.status === 'success') {
+        let pendingContent = `
+          <div class="space-y-1 text-sm">
+            <div><strong>Mã HV:</strong> ${result.studentId}</div>
+            <div><strong>Họ tên:</strong> ${result.fullName}</div>
+            <div><strong>Gói đăng ký:</strong> ${result.packageCode}</div>
+            <div><strong>Trạng thái:</strong> Chờ kích hoạt</div>
+            <div><strong>Giá:</strong> ${formatMoney(result.price, true)}${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+        if (result.monthCardPrice && Number(result.monthCardPrice) > 0) {
+          pendingContent += `<div><strong>Thẻ tháng:</strong> ${formatMoney(result.monthCardPrice, true)} (26 buổi)${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+          pendingContent += `<div class="text-blue-700"><strong>Tổng thanh toán:</strong> ${formatMoney(result.totalPrice, true)}</div>`;
+        }
+        pendingContent += `</div>`;
+        showSuccess('pendingNotification', pendingContent);
+        clearPendingForm();
+        loadPendingPackages(studentId);
+      } else {
+        showError('pendingNotification', result.message || 'Có lỗi xảy ra trong quá trình đăng ký gói chờ kích hoạt');
+      }
+    })
+    .withFailureHandler(error => {
+      setButtonLoading('pendingSubmitButton', false);
+      showError('pendingNotification', error.message || error);
+    })
+    .registerPendingPackage(formData);
+}
+
+function clearPendingForm() {
+  document.getElementById('pendingPackageCode').value = '';
+  document.getElementById('pendingSessions').value = '';
+  document.getElementById('pendingTotalPrice').value = '0 VNĐ';
+  document.getElementById('pendingActivationDate').value = '';
+  document.getElementById('pendingPaymentStatus').value = 'Đã thanh toán';
+  document.getElementById('pendingNotes').value = '';
+  document.getElementById('pendingReferrer').value = '';
+  document.getElementById('pendingDiscountAmount').value = '';
+  document.getElementById('pendingDiscountPercent').value = '';
+  if (document.getElementById('pendingPtCode')) {
+    document.getElementById('pendingPtCode').value = '';
+  }
+}
+
+function activatePendingPackage(pendingPackageId) {
+  if (!confirm('Bạn có chắc chắn muốn kích hoạt gói tập này ngay bây giờ?')) {
+    return;
+  }
+  const activateButton = document.querySelector(`button[onclick="activatePendingPackage('${pendingPackageId}')"]`);
+  if (activateButton && activateButton.disabled) {
+    return;
+  }
+  if (activateButton) {
+    activateButton.disabled = true;
+    activateButton.textContent = 'Đang xử lý...';
+  }
+  showLoading('pendingNotification', 'Đang kích hoạt gói tập...');
+  google.script.run
+    .withSuccessHandler(result => {
+      if (activateButton) {
+        activateButton.disabled = false;
+        activateButton.textContent = 'Kích hoạt';
+      }
+      if (result.status === 'success') {
+        showSuccess('pendingNotification', 'Kích hoạt gói tập thành công!');
+        loadPendingPackages(document.getElementById('pendingStudentId').value);
+      } else {
+        showError('pendingNotification', result.message || 'Có lỗi xảy ra trong quá trình kích hoạt gói tập');
+      }
+    })
+    .withFailureHandler(error => {
+      showError('pendingNotification', error.message || error);
+    })
+    .activatePendingPackage(pendingPackageId);
+}
+
+function cancelPendingPackage(pendingPackageId) {
+  if (!confirm('Bạn có chắc chắn muốn hủy gói tập chờ kích hoạt này?')) {
+    return;
+  }
+  const cancelButton = document.querySelector(`button[onclick="cancelPendingPackage('${pendingPackageId}')"]`);
+  if (cancelButton && cancelButton.disabled) {
+    return;
+  }
+  if (cancelButton) {
+    cancelButton.disabled = true;
+    cancelButton.textContent = 'Đang xử lý...';
+  }
+  showLoading('pendingNotification', 'Đang hủy gói tập chờ kích hoạt...');
+  google.script.run
+    .withSuccessHandler(result => {
+      if (cancelButton) {
+        cancelButton.disabled = false;
+        cancelButton.textContent = 'Hủy';
+      }
+      if (result.status === 'success') {
+        showSuccess('pendingNotification', 'Hủy gói tập chờ kích hoạt thành công!');
+        loadPendingPackages(document.getElementById('pendingStudentId').value);
+      } else {
+        showError('pendingNotification', result.message || 'Có lỗi xảy ra trong quá trình hủy gói tập chờ kích hoạt');
+      }
+    })
+    .withFailureHandler(error => {
+      if (cancelButton) {
+        cancelButton.disabled = false;
+        cancelButton.textContent = 'Hủy';
+      }
+      showError('pendingNotification', error.message || error);
+    })
+    .cancelPendingPackage(pendingPackageId);
+}
+</script>

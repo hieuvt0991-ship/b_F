@@ -1,0 +1,487 @@
+<script>
+function handleManualCheckIn() {
+  const input = document.getElementById('manualInput')?.value.trim() || '';
+  submitCheckInCaller(input, 'manual');
+}
+
+let __searchTimeout = null;
+
+function handleManualInputSearch(inputEl) {
+  const query = inputEl.value.trim().toLowerCase();
+  const suggestionBox = document.getElementById('manualInputSuggestions');
+  
+  if (query.length < 2) {
+    if (suggestionBox) suggestionBox.classList.add('hidden');
+    return;
+  }
+
+  // Sử dụng cache đã tải sẵn, không gọi lại server
+  clearTimeout(__searchTimeout);
+  __searchTimeout = setTimeout(() => performSearch(query), 200);
+}
+
+function performSearch(query) {
+  const suggestionBox = document.getElementById('manualInputSuggestions');
+  if (!suggestionBox) return;
+
+  const matches = (window.__allStudentsCache || []).filter(s => 
+    s.id.toLowerCase().includes(query) || 
+    s.name.toLowerCase().includes(query) || 
+    (s.phone && s.phone.includes(query))
+  ).slice(0, 10);
+
+  if (matches.length > 0) {
+    suggestionBox.innerHTML = matches.map(s => `
+      <div class="p-2 hover:bg-blue-100 cursor-pointer border-b last:border-0" onclick="selectStudentSuggestion('${s.id}', '${s.name.replace(/'/g, "\\'")}')">
+        <div class="font-bold text-sm">${s.name}</div>
+        <div class="text-xs text-gray-500">${s.id} ${s.phone ? ' - ' + s.phone : ''}</div>
+      </div>
+    `).join('');
+    suggestionBox.classList.remove('hidden');
+  } else {
+    suggestionBox.classList.add('hidden');
+  }
+}
+
+function selectStudentSuggestion(id, name) {
+  const inputEl = document.getElementById('manualInput');
+  const suggestionBox = document.getElementById('manualInputSuggestions');
+  if (inputEl) inputEl.value = id;
+  if (suggestionBox) suggestionBox.classList.add('hidden');
+  
+  // Tự động chọn hình thức tập nếu mã HV bắt đầu bằng APT hoặc AG
+  const trainingTypeEl = document.getElementById('checkinTrainingType');
+  if (trainingTypeEl) {
+    if (id.startsWith('APT')) {
+      // Ưu tiên PT, nếu là APT thì thường là PT
+      trainingTypeEl.value = 'PT';
+    } else if (id.startsWith('AG')) {
+      trainingTypeEl.value = 'NonPT';
+    }
+    trainingTypeEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+ 
+function setPtSinglePayState(enabled, message) {
+  const chk = document.getElementById('ptPayPerSession');
+  const hint = document.getElementById('ptPayPerSessionHint');
+  const priceBox = document.getElementById('ptSinglePriceBox');
+  const priceInput = document.getElementById('ptSinglePrice');
+  if (hint) hint.textContent = message || '';
+  if (!chk) return;
+  chk.disabled = !enabled;
+  if (!enabled) {
+    chk.checked = false;
+    if (priceBox) priceBox.classList.add('hidden');
+    if (priceInput) priceInput.value = '';
+  }
+}
+
+function refreshPtSinglePayEligibility() {
+  const trainingType = document.getElementById('checkinTrainingType')?.value || '';
+  const input = (document.getElementById('manualInput')?.value || '').toUpperCase().trim();
+  const chk = document.getElementById('ptPayPerSession');
+  if (!chk) return;
+  if (trainingType !== 'PT') {
+    setPtSinglePayState(false, '');
+    return;
+  }
+  if (!input.startsWith('APT')) {
+    setPtSinglePayState(false, 'Chỉ áp dụng cho học viên APTxxx.');
+    return;
+  }
+  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+    setPtSinglePayState(true, '');
+    return;
+  }
+  google.script.run
+    .withSuccessHandler(card => {
+      if (card && card.status === 'success' && card.exists && card.isActive) {
+        const remain = card.remain != null ? card.remain : '';
+        const end = card.endDate ? formatDDMMYYYY(card.endDate) : '';
+        setPtSinglePayState(false, `Thẻ tháng còn hiệu lực${remain !== '' ? ` (${remain} buổi)` : ''}${end ? `, hạn ${end}` : ''}.`);
+      } else {
+        setPtSinglePayState(true, (card && card.exists) ? 'Thẻ tháng không còn hiệu lực. Có thể chọn buổi lẻ.' : 'Chưa có thẻ tháng. Có thể chọn buổi lẻ.');
+      }
+    })
+    .withFailureHandler(() => {
+      setPtSinglePayState(true, '');
+    })
+    .getMonthCardStatus(input, trainingType);
+}
+
+
+function submitCheckInCaller(input, source) {
+  if (typeof source === 'undefined') source = 'manual';
+  const notificationEl = document.getElementById('checkInNotification');
+  if (!notificationEl) return;
+  
+  const doneEarly = () => {
+    try { setButtonLoading('checkInButton', false); } catch (e) {}
+    try { if (qrScanner && qrScanner.__processing) qrScanner.__processing = false; } catch (e) {}
+  };
+
+  const setTrainingTypeSelectValue = (value) => {
+    const el = document.getElementById('checkinTrainingType');
+    if (!el) return;
+    el.value = value;
+    try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+  };
+
+  const showAptTrainingTypePrompt = (code) => {
+    window.__pendingAptQrCode = String(code || '').toUpperCase().trim();
+    notificationEl.innerHTML = `
+      <div class="bg-yellow-50 border border-yellow-200 text-yellow-800 p-3 rounded space-y-2">
+        <div class="font-semibold">Chọn hình thức tập cho học viên APT</div>
+        <div class="text-sm">Mã: <strong>${escapeHtml(window.__pendingAptQrCode)}</strong></div>
+        <div class="flex gap-2 flex-wrap">
+          <button type="button" id="aptChoosePT" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded">Tập có HLV (PT)</button>
+          <button type="button" id="aptChooseOut" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded">Tự tập ngoài giờ (Thẻ tháng)</button>
+          <button type="button" id="aptChooseCancel" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded">Hủy</button>
+        </div>
+      </div>
+    `;
+    const btnPT = document.getElementById('aptChoosePT');
+    const btnOut = document.getElementById('aptChooseOut');
+    const btnCancel = document.getElementById('aptChooseCancel');
+
+    const applyChoice = (type) => {
+      const pending = window.__pendingAptQrCode;
+      window.__pendingAptQrCode = null;
+      setTrainingTypeSelectValue(type);
+      submitCheckInCaller(pending, 'qr');
+    };
+
+    if (btnPT) btnPT.addEventListener('click', () => applyChoice('PT'));
+    if (btnOut) btnOut.addEventListener('click', () => applyChoice('OutOfHours'));
+    if (btnCancel) btnCancel.addEventListener('click', () => { window.__pendingAptQrCode = null; notificationEl.innerHTML = ''; });
+  };
+
+  setButtonLoading('checkInButton', true, 'Đang điểm danh...');
+  showLoading('checkInNotification', 'Đang xử lý điểm danh...');
+
+  const upperInput = (input || '').toUpperCase().trim();
+  let trainingType = document.getElementById('checkinTrainingType')?.value || '';
+
+  if (!trainingType) {
+    if (source === 'qr' && /^AG\d{3,}$/i.test(upperInput)) {
+      setTrainingTypeSelectValue('NonPT');
+      trainingType = 'NonPT';
+    } else if (source === 'qr' && /^APT\d{3,}$/i.test(upperInput)) {
+      doneEarly();
+      showAptTrainingTypePrompt(upperInput);
+      return;
+    } else {
+      notificationEl.innerHTML = '<div class="bg-red-100 text-red-700 p-2 rounded">❗ Vui lòng chọn hình thức tập (NonPT, PT, hoặc Ngoài giờ) trước khi điểm danh.</div>';
+      doneEarly();
+      return;
+    }
+  }
+  if (source === 'qr' && /^AG\d{3,}$/i.test(upperInput) && trainingType !== 'NonPT') {
+    setTrainingTypeSelectValue('NonPT');
+    trainingType = 'NonPT';
+  }
+  if (source === 'qr' && /^APT\d{3,}$/i.test(upperInput) && (!trainingType || trainingType === 'NonPT')) {
+    doneEarly();
+    showAptTrainingTypePrompt(upperInput);
+    return;
+  }
+  if (upperInput.startsWith('APT') && trainingType === 'NonPT') {
+    notificationEl.innerHTML = '<div class="bg-yellow-100 text-yellow-800 p-2 rounded">⚠️ Mã APTxxx thuộc PT/Thẻ tháng. Vui lòng chọn \"Tập có HLV\" hoặc \"Tự tập ngoài giờ\".</div>';
+    doneEarly();
+    return;
+  }
+  if (trainingType === 'OutOfHours' && upperInput.startsWith('AG')) {
+    notificationEl.innerHTML = '<div class="bg-yellow-100 text-yellow-800 p-2 rounded">⚠️ \"Tự tập ngoài giờ\" chỉ áp dụng cho APTxxx. Vui lòng chọn đúng hình thức.</div>';
+    doneEarly();
+    return;
+  }
+
+  const payPerSession = !!document.getElementById('ptPayPerSession')?.checked;
+  const payPerSessionAllowed = !document.getElementById('ptPayPerSession')?.disabled;
+  const singlePriceStr = document.getElementById('ptSinglePrice')?.value || '';
+  const singlePrice = Number((singlePriceStr || '').replace(/[^0-9]/g,'')) || 0;
+  const singlePaymentStatus = document.getElementById('ptSinglePaymentStatus')?.value || 'Đã thanh toán';
+  const singlePaymentMethod = singlePaymentStatus === 'Chưa thanh toán'
+    ? ''
+    : (document.getElementById('ptSinglePaymentMethod')?.value || 'Tiền mặt');
+  const cashPaid = parseMoney(document.getElementById('ptSingleCashPaid')?.value || '0');
+  const transferPaid = parseMoney(document.getElementById('ptSingleTransferPaid')?.value || '0');
+  if (trainingType === 'PT' && payPerSession && payPerSessionAllowed && singlePrice <= 0) {
+    notificationEl.innerHTML = '<div class="bg-red-100 text-red-700 p-2 rounded">❗ Vui lòng nhập số tiền buổi lẻ trước khi điểm danh.</div>';
+    doneEarly();
+    return;
+  }
+
+  google.script.run
+    .withSuccessHandler(result => {
+      setButtonLoading('checkInButton', false);
+      renderCheckInResult(result);
+      if (qrScanner && qrScanner.__processing) qrScanner.__processing = false;
+    })
+    .withFailureHandler(err => {
+      setButtonLoading('checkInButton', false);
+      notificationEl.innerHTML = `<div class="bg-red-100 text-red-800 p-2 rounded">❌ Lỗi: ${err.message || err}</div>`;
+      if (qrScanner && qrScanner.__processing) qrScanner.__processing = false;
+    })
+    .submitCheckIn({
+      studentId: input,
+      phone: input,
+      fullName: input,
+      trainingType,
+      payPerSession: (payPerSession && payPerSessionAllowed),
+      singlePrice,
+      paymentStatus: singlePaymentStatus,
+      paymentMethod: singlePaymentMethod,
+      cashPaid,
+      transferPaid,
+      staff: (typeof getStaffName === 'function') ? getStaffName() : 'Lễ tân'
+    });
+}
+
+function renderCheckInResult(result) {
+  const box = document.getElementById('checkInNotification');
+  if (!box) return;
+
+  if (typeof result === 'string') {
+    const raw = String(result || '');
+    const idMatch = raw.match(/\b(APT\d+|AG\d+)\b/i);
+    const studentId = idMatch ? String(idMatch[1] || '').toUpperCase() : '';
+    const isExpiredMsg = /⛔|hết hạn|hết buổi|không hợp lệ/i.test(raw);
+    const renewBtn = (studentId && isExpiredMsg)
+      ? `<div class="mt-3 flex gap-2 flex-wrap"><button type="button" onclick="goToRenewFromCheckIn('${encodeURIComponent(studentId)}')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded">Gia hạn ngay</button></div>`
+      : '';
+    box.innerHTML = `<div class="bg-white p-3 rounded text-sm">${escapeHtml(raw).replace(/\n/g, '<br>')}${renewBtn}</div>`;
+    return;
+  }
+  if (!result || typeof result !== 'object') {
+    box.innerHTML = `<div class="bg-red-100 text-red-800 p-3 rounded">❌ Không nhận được thông tin hợp lệ.</div>`;
+    return;
+  }
+
+  if (result.error) {
+    box.innerHTML = `<div class="bg-red-100 text-red-800 p-3 rounded">❌ ${escapeHtml(result.error)}</div>`;
+    return;
+  }
+
+  const maHV = result.maHV || result.studentId || result['Mã HV'] || '';
+  const hoTen = result.hoTen || result.fullName || result['Họ tên'] || '';
+  const sdt = formatPhoneNumber(result.sdt || result.phone || result.SĐT || '');
+  const goi = result.goi || result.packageCode || result['Gói đăng ký'] || '';
+  const lastCheck = result.lastCheck || result.lastCheckDate || result['Ngày check-in gần nhất'] || '';
+  const remain = (result.remain != null) ? result.remain : (result.remainingSessions != null ? result.remainingSessions : '');
+  const warnings = Array.isArray(result.warnings) ? result.warnings : (result.warnings ? String(result.warnings).split('||') : []);
+  const status = result.status || '';
+
+  const warnHtml = warnings.filter(Boolean).map(w => `<li>${escapeHtml(String(w))}</li>`).join('');
+  let statusBanner = '';
+  if (status === 'checkedToday') statusBanner = '<div class="bg-yellow-100 text-yellow-800 p-2 rounded mb-2">✅ Đã điểm danh hôm nay</div>';
+  if (status === 'expired') statusBanner = '<div class="bg-red-100 text-red-800 p-2 rounded mb-2">⛔ Gói đã hết hạn / không hợp lệ</div>';
+  let renewActions = '';
+  if (status === 'expired' && maHV) {
+    const enc = encodeURIComponent(String(maHV));
+    renewActions = `
+      <div class="mt-3 flex gap-2 flex-wrap">
+        <button type="button" onclick="goToRenewFromCheckIn('${enc}')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded">Gia hạn ngay</button>
+      </div>
+    `;
+  }
+
+  box.innerHTML = `
+    ${statusBanner}
+    <div class="bg-green-50 p-3 rounded shadow text-sm space-y-2">
+      <div><strong>🔎 Mã HV:</strong> ${escapeHtml(maHV)}</div>
+      <div><strong>👤 Họ tên:</strong> ${escapeHtml(hoTen)}</div>
+      <div><strong>📞 SĐT:</strong> ${escapeHtml(sdt)}</div>
+      <div><strong>🏷 Gói:</strong> ${escapeHtml(goi)}</div>
+      <div><strong>📆 Check-in gần nhất:</strong> ${escapeHtml(lastCheck)}</div>
+      <div><strong>📉 Số buổi còn lại:</strong> ${escapeHtml(String(remain))}</div>
+      ${warnHtml ? `<div class="text-yellow-700 mt-2"><strong>⚠️ Cảnh báo:</strong><ul class="list-disc ml-5">${warnHtml}</ul></div>` : ''}
+      ${result.message ? `<div class="mt-2 font-medium">${escapeHtml(result.message)}</div>` : ''}
+      ${renewActions}
+    </div>
+  `;
+}
+
+function goToRenewFromCheckIn(encodedId) {
+  const studentId = decodeURIComponent(String(encodedId || '')).toUpperCase().trim();
+  if (!studentId) return;
+  if (typeof setActiveTab === 'function') setActiveTab('renew');
+  const searchInput = document.getElementById('searchStudentId');
+  const searchType = document.getElementById('renewSearchTrainingType');
+  if (searchInput) searchInput.value = studentId;
+  if (searchType) {
+    if (studentId.startsWith('APT')) searchType.value = 'PT';
+    else if (studentId.startsWith('AG')) searchType.value = 'NonPT';
+  }
+  if (typeof searchStudentForRenew === 'function') {
+    setTimeout(() => { try { searchStudentForRenew(); } catch (e) {} }, 50);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replaceAll('&','&amp;')
+    .replaceAll('<','&lt;')
+    .replaceAll('>','&gt;')
+    .replaceAll('"','&quot;')
+    .replaceAll("'",'&#39;');
+}
+
+function loadInactiveStudents() {
+  const alertContent = document.getElementById('alertContent');
+  if (!alertContent) return;
+  alertContent.innerHTML = `
+    <div class="text-center py-8 text-gray-500">
+      <div class="animate-spin rounded-full h-6 w-6 border-b-2 border-gray-600 mx-auto mb-3"></div>
+      <p>Đang kiểm tra học viên không hoạt động...</p>
+    </div>
+  `;
+  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+    alertContent.innerHTML = `
+      <div class="text-center py-8 text-yellow-600">
+        <p>⚠️ Chế độ preview offline, không thể tải danh sách.</p>
+      </div>
+    `;
+    return;
+  }
+  google.script.run
+    .withSuccessHandler(result => {
+      if (result.status === 'success') {
+        displayInactiveStudents(result.data);
+      } else {
+        alertContent.innerHTML = `
+          <div class="text-center py-8 text-red-500">
+            <p>❌ ${result.message || 'Có lỗi xảy ra khi kiểm tra học viên'}</p>
+          </div>
+        `;
+      }
+    })
+    .withFailureHandler(error => {
+      alertContent.innerHTML = `
+        <div class="text-center py-8 text-red-500">
+          <p>❌ Lỗi kết nối: ${error.message || error}</p>
+        </div>
+      `;
+    })
+    .checkInactiveStudents();
+}
+
+function displayInactiveStudents(students) {
+  const alertContent = document.getElementById('alertContent');
+  if (!alertContent) return;
+  if (!students || students.length === 0) {
+    alertContent.innerHTML = `
+      <div class="text-center py-8 text-green-600">
+        <div class="text-4xl mb-2">✅</div>
+        <p class="text-lg font-semibold">Tuyệt vời!</p>
+        <p>Tất cả học viên đều đang tích cực tập luyện</p>
+      </div>
+    `;
+    return;
+  }
+  let html = '';
+  students.forEach(st => {
+    html += `
+      <div class="border rounded p-3 mb-3 bg-white shadow-sm">
+        <div class="flex justify-between items-center">
+          <div>
+            <div class="font-semibold">${escapeHtml(st.fullName || '')} (${escapeHtml(st.studentId || '')})</div>
+            <div class="text-sm text-gray-600">SĐT: ${escapeHtml(formatPhoneNumber(st.phone || ''))}</div>
+            <div class="text-xs text-gray-500">Gói: ${escapeHtml(st.packageCode || '')} | Check-in gần nhất: ${escapeHtml(st.lastCheck || '')}</div>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="callStudent('${formatPhoneNumber(st.phone || '')}','${escapeHtml(st.fullName || '')}')" class="px-2 py-1 bg-green-600 text-white rounded text-xs">Gọi</button>
+            <label class="flex items-center gap-1 text-xs">
+              <input type="checkbox" id="contacted_${escapeHtml(st.studentId || '')}" onchange="toggleContactForm('${escapeHtml(st.studentId || '')}')">
+              Đánh dấu đã liên hệ
+            </label>
+          </div>
+        </div>
+        <div id="contactForm_${escapeHtml(st.studentId || '')}" class="hidden mt-3 space-y-2">
+          <div class="grid grid-cols-3 gap-2">
+            <input id="contactPerson_${escapeHtml(st.studentId || '')}" type="text" class="p-2 border rounded text-xs" placeholder="Người liên hệ">
+            <input id="contactContent_${escapeHtml(st.studentId || '')}" type="text" class="p-2 border rounded text-xs" placeholder="Nội dung liên hệ">
+            <select id="contactStatus_${escapeHtml(st.studentId || '')}" class="p-2 border rounded text-xs">
+              <option value="Đã liên hệ">Đã liên hệ</option>
+              <option value="Không liên hệ được">Không liên hệ được</option>
+              <option value="Đã hẹn lịch">Đã hẹn lịch</option>
+            </select>
+          </div>
+          <textarea id="contactNotes_${escapeHtml(st.studentId || '')}" rows="2" class="w-full p-2 border rounded text-xs" placeholder="Ghi chú"></textarea>
+          <button onclick="saveContactInfo('${escapeHtml(st.studentId || '')}','${escapeHtml(st.fullName || '')}')" class="px-3 py-1 bg-blue-600 text-white rounded text-xs">Lưu</button>
+        </div>
+      </div>
+    `;
+  });
+  alertContent.innerHTML = html;
+}
+
+function toggleContactForm(studentId) {
+  const checkbox = document.getElementById(`contacted_${studentId}`);
+  const form = document.getElementById(`contactForm_${studentId}`);
+  if (!checkbox || !form) return;
+  if (checkbox.checked) {
+    form.classList.remove('hidden');
+    setTimeout(() => {
+      document.getElementById(`contactPerson_${studentId}`)?.focus();
+    }, 100);
+  } else {
+    form.classList.add('hidden');
+    document.getElementById(`contactPerson_${studentId}`).value = '';
+    document.getElementById(`contactContent_${studentId}`).value = '';
+    document.getElementById(`contactNotes_${studentId}`).value = '';
+  }
+}
+
+function callStudent(phone, studentName) {
+  if (confirm(`Gọi điện cho học viên ${studentName}: ${phone}?`)) {
+    window.open(`tel:${phone}`);
+  }
+}
+
+function saveContactInfo(studentId, studentName) {
+  const contactPerson = document.getElementById(`contactPerson_${studentId}`)?.value.trim();
+  const contactContent = document.getElementById(`contactContent_${studentId}`)?.value.trim();
+  const contactNotes = document.getElementById(`contactNotes_${studentId}`)?.value.trim();
+  const contactStatus = document.getElementById(`contactStatus_${studentId}`)?.value || 'Đã liên hệ';
+  if (!contactPerson) { alert('Vui lòng nhập tên người liên hệ!'); return; }
+  if (!contactContent) { alert('Vui lòng nhập nội dung liên hệ!'); return; }
+  const button = event && event.target ? event.target : null;
+  const originalText = button ? button.innerHTML : '';
+  if (button) { button.innerHTML = '⏳ Đang lưu...'; button.disabled = true; }
+  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+    alert('⚠️ Preview offline, không thể lưu thông tin.');
+    if (button) { button.innerHTML = originalText; button.disabled = false; }
+    return;
+  }
+  google.script.run
+    .withSuccessHandler(result => {
+      if (result.status === 'success') {
+        const studentCard = document.getElementById(`contacted_${studentId}`).closest('.border');
+        if (studentCard) {
+          studentCard.style.transition = 'opacity 0.5s ease-out';
+          studentCard.style.opacity = '0.3';
+          studentCard.style.pointerEvents = 'none';
+          const badge = document.createElement('div');
+          badge.className = 'absolute top-2 right-2 bg-green-500 text-white text-xs px-2 py-1 rounded';
+          badge.innerHTML = '✅ Đã liên hệ';
+          studentCard.style.position = 'relative';
+          studentCard.appendChild(badge);
+        }
+        const contactForm = document.getElementById(`contactForm_${studentId}`);
+        if (contactForm) contactForm.style.display = 'none';
+        if (button) { button.innerHTML = originalText; button.disabled = false; }
+      } else {
+        alert('Lỗi: ' + (result.message || 'Không thể lưu thông tin liên hệ'));
+        if (button) { button.innerHTML = originalText; button.disabled = false; }
+      }
+    })
+    .withFailureHandler(error => {
+      alert('Lỗi kết nối: ' + (error.message || error));
+      if (button) { button.innerHTML = originalText; button.disabled = false; }
+    })
+    .markStudentAsContactedWithStatus(studentId, contactPerson, contactContent, contactStatus, contactNotes, false);
+}
+</script>

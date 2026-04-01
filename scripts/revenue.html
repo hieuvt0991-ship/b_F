@@ -1,0 +1,285 @@
+<!-- scripts/revenue.html -->
+<script>
+/**
+ * Gửi yêu cầu lưu doanh thu
+ */
+function submitRevenue() {
+  const paymentStatus = document.getElementById('revPaymentStatus')?.value || 'Đã thanh toán';
+  const paymentMethod = paymentStatus === 'Chưa thanh toán'
+    ? ''
+    : (document.getElementById('revPaymentMethod')?.value || 'Tiền mặt');
+  const data = {
+    type: document.getElementById('revType').value,
+    description: document.getElementById('revDescription').value,
+    quantity: document.getElementById('revQuantity').value,
+    price: document.getElementById('revPrice').value,
+    paymentStatus: paymentStatus,
+    paymentMethod: paymentMethod,
+    cashPaid: parseMoney(document.getElementById('revCashPaid')?.value || '0'),
+    transferPaid: parseMoney(document.getElementById('revTransferPaid')?.value || '0'),
+    staff: (document.getElementById('revStaff')?.value || ((typeof getStaffName === 'function') ? getStaffName() : '') || 'Lễ tân')
+  };
+  
+  if (!data.description || !data.price) {
+    showError('revenueNotification', 'Vui lòng điền đầy đủ mô tả và đơn giá.');
+    return;
+  }
+  
+  setButtonLoading('revenueSubmitButton', true, 'Đang lưu...');
+  showLoading('revenueNotification', 'Đang lưu doanh thu...');
+  
+  google.script.run
+    .withSuccessHandler(function(res) {
+      setButtonLoading('revenueSubmitButton', false);
+      showSuccess('revenueNotification', `: ${formatMoney(res.amount, true)}`);
+      document.getElementById('revenueForm').reset();
+      const staffEl = document.getElementById('revStaff'); if (staffEl) staffEl.value = (typeof getStaffName === 'function') ? getStaffName() : 'Lễ tân';
+      refreshDailyReport();
+    })
+    .withFailureHandler(function(err) {
+      setButtonLoading('revenueSubmitButton', false);
+      showError('revenueNotification', err.message || err);
+    })
+    .recordOtherRevenue(data);
+}
+
+/**
+ * Tải lại báo cáo doanh thu ngày
+ */
+function refreshDailyReport() {
+  const content = document.getElementById('dailyReportContent');
+  content.innerHTML = '<div class="text-center py-10 text-gray-500">Đang tải dữ liệu...</div>';
+  const unpaidEl = document.getElementById('unpaidTodayContent');
+  if (unpaidEl) unpaidEl.innerHTML = '<div class="p-3 text-sm text-gray-500 text-center">Đang tải dữ liệu...</div>';
+  
+  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+    content.innerHTML = '<p class="text-yellow-600 text-sm">⚠️ Chế độ preview offline, không thể tải dữ liệu.</p>';
+    if (unpaidEl) unpaidEl.innerHTML = '<div class="p-3 text-sm text-gray-500 text-center">Không thể tải dữ liệu.</div>';
+    return;
+  }
+  
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res.status === 'success') {
+        renderDailyReport(res);
+      } else {
+        content.innerHTML = '<p class="text-red-500">Lỗi: ' + res.message + '</p>';
+        if (unpaidEl) unpaidEl.innerHTML = '<div class="p-3 text-sm text-red-500 text-center">Không thể tải dữ liệu.</div>';
+      }
+    })
+    .withFailureHandler(function(err) {
+      content.innerHTML = '<p class="text-red-500">Lỗi hệ thống: ' + err.message + '</p>';
+      if (unpaidEl) unpaidEl.innerHTML = '<div class="p-3 text-sm text-red-500 text-center">Lỗi hệ thống.</div>';
+    })
+    .getDailyRevenueReport();
+}
+
+function submitRevenueUpdate() {
+  const stt = parseInt(String(document.getElementById('revUpdateStt')?.value || '').replace(/[^0-9]/g, ''), 10);
+  if (!stt) {
+    showError('revenueUpdateNotification', 'Vui lòng nhập STT hợp lệ.');
+    return;
+  }
+  const paymentStatus = document.getElementById('revUpdatePaymentStatus')?.value || 'Đã thanh toán';
+  const paymentMethod = paymentStatus === 'Chưa thanh toán'
+    ? ''
+    : (document.getElementById('revUpdatePaymentMethod')?.value || 'Tiền mặt');
+  const data = {
+    stt,
+    paymentStatus,
+    paymentMethod,
+    cashPaid: parseMoney(document.getElementById('revUpdateCashPaid')?.value || '0'),
+    transferPaid: parseMoney(document.getElementById('revUpdateTransferPaid')?.value || '0'),
+    staff: (document.getElementById('revUpdateStaff')?.value || ((typeof getStaffName === 'function') ? getStaffName() : '') || 'Lễ tân'),
+    notes: document.getElementById('revUpdateNotes')?.value || ''
+  };
+  setButtonLoading('revenueUpdateButton', true, 'Đang cập nhật...');
+  showLoading('revenueUpdateNotification', 'Đang cập nhật giao dịch...');
+  google.script.run
+    .withSuccessHandler(function(res) {
+      setButtonLoading('revenueUpdateButton', false);
+      if (res && res.status === 'success') {
+        showSuccess('revenueUpdateNotification', 'Đã cập nhật.');
+        refreshDailyReport();
+      } else {
+        showError('revenueUpdateNotification', (res && res.message) ? res.message : 'Không thể cập nhật.');
+      }
+    })
+    .withFailureHandler(function(err) {
+      setButtonLoading('revenueUpdateButton', false);
+      showError('revenueUpdateNotification', err.message || err);
+    })
+    .updateRevenuePayment(data);
+}
+
+function dispatchChange(el) {
+  if (!el) return;
+  try {
+    el.dispatchEvent(new Event('change'));
+  } catch (e) {
+    try {
+      const evt = document.createEvent('HTMLEvents');
+      evt.initEvent('change', true, false);
+      el.dispatchEvent(evt);
+    } catch (e2) {}
+  }
+}
+
+function selectRevenueTransaction(stt, paymentStatus, paymentMethod) {
+  const sttEl = document.getElementById('revUpdateStt');
+  const statusEl = document.getElementById('revUpdatePaymentStatus');
+  const methodEl = document.getElementById('revUpdatePaymentMethod');
+  const staffEl = document.getElementById('revUpdateStaff');
+  if (sttEl) sttEl.value = stt ? String(stt) : '';
+  if (statusEl) {
+    statusEl.value = paymentStatus || 'Đã thanh toán';
+    dispatchChange(statusEl);
+  }
+  if (methodEl) {
+    methodEl.value = paymentMethod || (paymentStatus === 'Chưa thanh toán' ? '' : '');
+    dispatchChange(methodEl);
+  }
+  if (staffEl && typeof getStaffName === 'function') staffEl.value = getStaffName();
+  const notif = document.getElementById('revenueUpdateNotification');
+  if (notif) notif.innerHTML = '';
+  try {
+    const btn = document.getElementById('revenueUpdateButton');
+    if (btn) btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  } catch (e) {}
+}
+
+/**
+ * Hiển thị báo cáo doanh thu lên giao diện
+ */
+function renderDailyReport(res) {
+  const content = document.getElementById('dailyReportContent');
+  const b = res.breakdown;
+  const rows = Array.isArray(b.details) ? b.details : [];
+  const recent = rows.slice(0, 20);
+  const unpaid = rows.filter(r => {
+    const s = String(r.paymentStatus || '').trim();
+    return s === 'Chưa thanh toán' || s === 'Thanh toán một phần';
+  }).slice(0, 50);
+
+  const renderUnpaid = () => {
+    const el = document.getElementById('unpaidTodayContent');
+    if (!el) return;
+    if (!unpaid.length) {
+      el.innerHTML = `<div class="p-3 text-sm text-gray-500 text-center">Không có giao dịch chưa thanh toán trong ngày.</div>`;
+      return;
+    }
+    el.innerHTML = `
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="text-left px-3 py-2 border-b">STT</th>
+            <th class="text-left px-3 py-2 border-b">Thời gian</th>
+            <th class="text-left px-3 py-2 border-b">Loại</th>
+            <th class="text-left px-3 py-2 border-b">Mô tả</th>
+            <th class="text-right px-3 py-2 border-b">Thành tiền</th>
+            <th class="text-left px-3 py-2 border-b">Trạng thái</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${unpaid.map(r => {
+            const stt = String(r.stt || '').replace(/[^0-9]/g,'');
+            const status = String(r.paymentStatus || '');
+            const method = String(r.paymentMethod || '');
+            return `
+            <tr class="odd:bg-white even:bg-gray-50 hover:bg-blue-50 cursor-pointer" data-stt="${escapeHtml(stt)}" data-status="${escapeHtml(status)}" data-method="${escapeHtml(method)}">
+              <td class="px-3 py-2 border-b whitespace-nowrap font-semibold">${escapeHtml(String(r.stt || ''))}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(r.time || '')}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(r.group || '')} ${escapeHtml(r.type || '')}</td>
+              <td class="px-3 py-2 border-b">${escapeHtml(r.description || '')}</td>
+              <td class="px-3 py-2 border-b text-right font-semibold">${formatMoney(r.amount || 0, true)}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap text-red-700">${escapeHtml(String(r.paymentStatus || ''))}</td>
+            </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    `;
+    el.onclick = (ev) => {
+      const tr = ev.target && ev.target.closest ? ev.target.closest('tr[data-stt]') : null;
+      if (!tr) return;
+      const stt = Number(String(tr.getAttribute('data-stt') || '').replace(/[^0-9]/g,'')) || 0;
+      const status = tr.getAttribute('data-status') || '';
+      const method = tr.getAttribute('data-method') || '';
+      selectRevenueTransaction(stt, status, method);
+    };
+  };
+
+  const table = recent.length ? `
+    <div class="bg-white rounded-lg border border-gray-200 overflow-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="text-left px-3 py-2 border-b">STT</th>
+            <th class="text-left px-3 py-2 border-b">Thời gian</th>
+            <th class="text-left px-3 py-2 border-b">Loại</th>
+            <th class="text-left px-3 py-2 border-b">Mô tả</th>
+            <th class="text-right px-3 py-2 border-b">SL</th>
+            <th class="text-right px-3 py-2 border-b">Đơn giá</th>
+            <th class="text-right px-3 py-2 border-b">Thành tiền</th>
+            <th class="text-left px-3 py-2 border-b">Thanh toán</th>
+            <th class="text-left px-3 py-2 border-b">Trạng thái</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${recent.map(r => `
+            <tr class="odd:bg-white even:bg-gray-50">
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(String(r.stt || ''))}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(r.time || '')}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(r.group || '')} ${escapeHtml(r.type || '')}</td>
+              <td class="px-3 py-2 border-b">${escapeHtml(r.description || '')}</td>
+              <td class="px-3 py-2 border-b text-right">${escapeHtml(String(r.quantity ?? ''))}</td>
+              <td class="px-3 py-2 border-b text-right">${formatMoney(r.unitPrice || 0, true)}</td>
+              <td class="px-3 py-2 border-b text-right font-semibold">${formatMoney(r.amount || 0, true)}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(r.paymentMethod || '')}</td>
+              <td class="px-3 py-2 border-b whitespace-nowrap">${escapeHtml(String(r.paymentStatus || ''))}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  ` : `<div class="text-center text-sm text-gray-500">Chưa có giao dịch dịch vụ trong ngày.</div>`;
+  
+  content.innerHTML = `
+    <div class="space-y-4">
+      <div class="bg-white p-4 rounded-lg shadow-sm border border-blue-100 flex justify-between items-center">
+        <span class="text-gray-600 font-medium">Tổng doanh thu:</span>
+        <span class="text-2xl font-bold text-blue-700">${formatMoney(res.total)}</span>
+      </div>
+      
+      <div class="grid grid-cols-2 gap-4">
+        <div class="bg-white p-3 rounded-lg border border-gray-100">
+          <p class="text-xs text-gray-500 uppercase font-semibold">Đăng ký mới</p>
+          <p class="text-lg font-bold text-green-600">${formatMoney(b.registrations)}</p>
+        </div>
+        <div class="bg-white p-3 rounded-lg border border-gray-100">
+          <p class="text-xs text-gray-500 uppercase font-semibold">Gia hạn</p>
+          <p class="text-lg font-bold text-orange-600">${formatMoney(b.renewals)}</p>
+        </div>
+        <div class="bg-white p-3 rounded-lg border border-gray-100 col-span-2">
+          <p class="text-xs text-gray-500 uppercase font-semibold">Dịch vụ khác (Nước/Phí/Buổi lẻ)</p>
+          <p class="text-lg font-bold text-purple-600">${formatMoney(b.other)}</p>
+        </div>
+      </div>
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-semibold text-gray-700">Giao dịch dịch vụ hôm nay</span>
+          <span class="text-xs text-gray-400">Tối đa 20 dòng gần nhất</span>
+        </div>
+        ${table}
+      </div>
+      <p class="text-xs text-gray-400 text-center italic mt-4">Dữ liệu được cập nhật cho ngày: ${res.date}</p>
+    </div>
+  `;
+  renderUnpaid();
+}
+
+// Gọi làm mới báo cáo khi tab được kích hoạt
+function onRevenueTabActive() {
+  refreshDailyReport();
+}
+</script>

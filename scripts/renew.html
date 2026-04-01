@@ -1,0 +1,1076 @@
+<script>
+function parseDDMMYYYYToDate(s) {
+  const str = String(s || '').trim();
+  const parts = str.split('/');
+  if (parts.length !== 3) return null;
+  const d = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10) - 1;
+  const y = parseInt(parts[2], 10);
+  const dt = new Date(y, m, d);
+  if (isNaN(dt)) return null;
+  dt.setHours(0,0,0,0);
+  return dt;
+}
+
+function getAptRenewStrategy() {
+  return document.querySelector('input[name="aptRenewStrategy"]:checked')?.value || 'ptOnly';
+}
+
+function refreshAptRenewStrategyVisibility() {
+  const studentId = String(document.getElementById('studentId')?.value || '').toUpperCase().trim();
+  const trainingType = String(document.getElementById('renewTrainingType')?.value || '');
+  const el = document.getElementById('aptRenewStrategy');
+  if (!el) return;
+  const shouldShow = studentId.startsWith('APT') && trainingType.startsWith('PT');
+  el.classList.toggle('hidden', !shouldShow);
+  const issueCard = document.getElementById('renewIssueMonthCard');
+  const monthOnly = document.getElementById('renewMonthCardOnly');
+  const issueContainer = issueCard ? issueCard.parentElement : null;
+  const monthOnlyContainer = monthOnly ? monthOnly.parentElement : null;
+  if (issueContainer) issueContainer.style.display = shouldShow ? 'none' : '';
+  if (monthOnlyContainer) monthOnlyContainer.style.display = shouldShow ? 'none' : '';
+
+  const seg = document.getElementById('renewMonthCardSegment');
+  const segContainer = seg ? seg.parentElement : null;
+  if (segContainer) segContainer.style.display = shouldShow ? 'none' : '';
+
+  if (!shouldShow) return;
+
+  const hint = document.getElementById('aptRenewStrategyHint');
+  const mc = window.__renewMonthCardStatus;
+  if (hint) {
+    if (mc && mc.exists) {
+      hint.textContent = `Thẻ tháng: ${mc.state || ''}${mc.endDate ? `, hạn ${formatDDMMYYYY(mc.endDate)}` : ''}.`;
+    } else {
+      hint.textContent = 'Chưa có thẻ tháng.';
+    }
+  }
+  const strategy = getAptRenewStrategy();
+  if (segContainer) segContainer.style.display = (strategy === 'ptOnly') ? 'none' : '';
+}
+
+function applyAptRenewStrategy() {
+  const strategy = getAptRenewStrategy();
+  const monthOnly = document.getElementById('renewMonthCardOnly');
+  const issueCard = document.getElementById('renewIssueMonthCard');
+  if (!monthOnly || !issueCard) return;
+
+  if (strategy === 'monthOnly') {
+    monthOnly.checked = true;
+    issueCard.checked = false;
+    issueCard.disabled = true;
+  } else if (strategy === 'ptPlusMonthPending') {
+    monthOnly.checked = false;
+    issueCard.checked = true;
+    issueCard.disabled = true;
+  } else {
+    monthOnly.checked = false;
+    issueCard.checked = false;
+    issueCard.disabled = false;
+  }
+  const seg = document.getElementById('renewMonthCardSegment');
+  const segContainer = seg ? seg.parentElement : null;
+  if (segContainer) segContainer.style.display = (strategy === 'ptOnly') ? 'none' : '';
+  toggleRenewPTFields();
+  if (typeof recalculateTotal === 'function') recalculateTotal('renew');
+  refreshRenewModeEligibility();
+}
+
+function refreshAptPendingEligibility() {
+  const studentId = String(document.getElementById('studentId')?.value || '').toUpperCase().trim();
+  if (!studentId.startsWith('APT')) return;
+  const trainingType = String(document.getElementById('renewTrainingType')?.value || '');
+  if (!trainingType.startsWith('PT')) return;
+
+  const option = document.querySelector('input[name="aptRenewStrategy"][value="ptPlusMonthPending"]');
+  if (!option) return;
+
+  const mc = window.__renewMonthCardStatus;
+  const mcActiveEnd = mc && mc.isActive ? parseDDMMYYYYToDate(mc.endDate) : null;
+  if (!mcActiveEnd) {
+    option.disabled = true;
+    if (getAptRenewStrategy() === 'ptPlusMonthPending') {
+      document.querySelector('input[name="aptRenewStrategy"][value="ptOnly"]')?.click();
+    }
+    return;
+  }
+
+  const pkg = document.getElementById('renewPackageCode')?.value || '';
+  const start = document.getElementById('renewStartDate')?.value || '';
+  if (!pkg || !start) return;
+
+  const ptEnd = calculateEndDate(start, pkg);
+  if (!ptEnd) {
+    option.disabled = false;
+    return;
+  }
+  option.disabled = !(mcActiveEnd < ptEnd);
+  if (option.disabled && getAptRenewStrategy() === 'ptPlusMonthPending') {
+    document.querySelector('input[name="aptRenewStrategy"][value="ptOnly"]')?.click();
+  }
+}
+
+function updateRenewPackageOptions() {
+  const type = document.getElementById('renewTrainingType')?.value || 'NonPT';
+  const select = document.getElementById('renewPackageCode');
+  if (!select) return;
+  const switchPkg = document.getElementById('renewSwitchPackageToggle')?.checked;
+  const curPkg = document.getElementById('currentPackageCode')?.value || '';
+  const currentValue = select.value;
+  select.innerHTML = '';
+  
+  const pkgList = Array.isArray(packages) ? packages : [];
+  let filteredPackages = [];
+  if (!switchPkg && curPkg) {
+    const found = pkgList.find(p => p.code === curPkg);
+    filteredPackages = found ? [found] : [];
+  } else {
+    if (type === 'NonPT') {
+      filteredPackages = pkgList.filter(p => p.type === 'Gym_NonPT');
+    } else {
+      const t = String(type || '');
+      if (t.startsWith('PT1:1')) {
+        filteredPackages = pkgList.filter(p => p.type === 'Gym_PT' && String(p.code).startsWith('PT1:1:'));
+      } else if (t.startsWith('PT2:1')) {
+        filteredPackages = pkgList.filter(p => p.type === 'Gym_PT' && String(p.code).startsWith('PT2:1:'));
+      } else if (t.startsWith('PT3:1')) {
+        filteredPackages = pkgList.filter(p => p.type === 'Gym_PT' && String(p.code).startsWith('PT3:1:'));
+      } else {
+        filteredPackages = pkgList.filter(p => p.type === 'Gym_PT');
+      }
+    }
+  }
+  if (filteredPackages.length === 0 && curPkg) {
+    const opt = new Option(curPkg, curPkg);
+    opt.dataset.sessions = '';
+    opt.dataset.price = 0;
+    select.add(opt);
+  } else {
+    filteredPackages.forEach(p => {
+      if (p && p.code) {
+        const opt = new Option(`${p.code} - ${p.sessions} buổi - ${formatMoney(p.price, true)}`, p.code);
+        opt.dataset.sessions = p.sessions;
+        opt.dataset.price = p.price;
+        select.add(opt);
+      }
+    });
+  }
+  if (curPkg && !switchPkg) {
+    select.value = curPkg;
+  } else {
+    if (currentValue && [...select.options].some(o => o.value === currentValue)) {
+      select.value = currentValue;
+    } else {
+      select.value = select.options[0]?.value || '';
+    }
+  }
+  
+  const selected = select.selectedOptions[0];
+  document.getElementById('sessions').value = selected?.dataset.sessions || '';
+  
+  const code = select.value || '';
+  const trainingTypeEl = document.getElementById('renewTrainingType');
+  if (switchPkg && trainingTypeEl) {
+    let tFromCode = 'NonPT';
+    if (code.startsWith('PT2:1:')) tFromCode = 'PT2:1';
+    else if (code.startsWith('PT3:1:')) tFromCode = 'PT3:1';
+    else if (code.startsWith('PT1:1:')) tFromCode = 'PT1:1';
+    trainingTypeEl.value = tFromCode;
+  }
+  const onlyCard = document.getElementById('renewMonthCardOnly')?.checked;
+  const renewGroupEl = document.getElementById('renewPtGroupField');
+  const renewGroupInput = document.getElementById('renewPtGroupId');
+  const isGroupPkg = code.startsWith('PT2:1:') || code.startsWith('PT3:1:');
+  const hideGroup = !!onlyCard || !isGroupPkg;
+  if (renewGroupEl) renewGroupEl.classList.toggle('hidden', hideGroup);
+  if (renewGroupInput && hideGroup) { renewGroupInput.value = ''; renewGroupInput.readOnly = false; }
+  const ptEl = document.getElementById('renewPtFields');
+  if (ptEl) ptEl.classList.toggle('hidden', !(code.startsWith('PT') || !!onlyCard));
+  
+  updateRenewTotalPrice();
+  refreshAptPendingEligibility();
+}
+
+function updateRenewTotalPrice() {
+  const el = document.getElementById('renewTotalPrice');
+  const onlyCard = document.getElementById('renewMonthCardOnly')?.checked;
+  const seg = document.getElementById('renewMonthCardSegment')?.value || 'chungCu';
+  const isStu = !!document.getElementById('renewMonthCardIsStudent')?.checked;
+  
+  if (onlyCard) {
+    setTotalWithMonthCard(0, 'renew');
+    const promoInfo = document.getElementById('renewPromoInfo'); if (promoInfo) promoInfo.style.display = 'none';
+    return;
+  }
+  
+  const select = document.getElementById('renewPackageCode');
+  if (!select) return;
+  let originalPrice = Number(select.selectedOptions[0]?.dataset.price || 0);
+  const packageCode = select.value;
+  const trainingType = document.getElementById('renewTrainingType')?.value || 'NonPT';
+
+  const details = getClientPromotionDetails(packageCode, originalPrice, trainingType);
+  
+  if (details.isEligible) {
+    const promoInfo = document.getElementById('renewPromoInfo');
+    if (promoInfo) {
+      promoInfo.innerHTML = `
+        <div class="bg-green-50 border border-green-200 rounded p-2 mt-2">
+          <div class="flex items-center">
+            <span class="text-red-600 font-bold mr-2">🎉 Khuyến mãi:</span>
+            <span>${details.message}</span>
+          </div>
+        </div>
+      `;
+      promoInfo.style.display = 'block';
+    }
+    setTotalWithMonthCard(details.finalPrice, 'renew');
+  } else {
+    const promoInfo = document.getElementById('renewPromoInfo');
+    if (promoInfo) promoInfo.style.display = 'none';
+    setTotalWithMonthCard(originalPrice, 'renew');
+  }
+}
+
+function toggleRenewPTFields() {
+  const trainingType = document.getElementById('renewTrainingType')?.value;
+  const showPT = trainingType && trainingType.startsWith('PT');
+  const onlyCard = document.getElementById('renewMonthCardOnly')?.checked;
+  const mode = document.querySelector('input[name="renewMode"]:checked')?.value || 'renewNow';
+  const switchPkg = document.getElementById('renewSwitchPackageToggle')?.checked;
+
+  const trainingTypeEl = document.getElementById('renewTrainingType');
+  if (trainingTypeEl) trainingTypeEl.disabled = !switchPkg;
+  const trainingTypeContainer = document.getElementById('renewTrainingTypeContainer');
+  if (trainingTypeContainer) trainingTypeContainer.classList.toggle('hidden', !switchPkg || !!onlyCard);
+
+  const showGroupSize = trainingType === 'NonPT' && 
+                       typeof currentPromotion !== 'undefined' && 
+                       currentPromotion && 
+                       currentPromotion.isActive && 
+                       isPromotionStillValid();
+
+  const ptEl = document.getElementById('renewPtFields');
+  if (ptEl) ptEl.classList.toggle('hidden', !(showPT || !!onlyCard));
+
+  const ptCodeEl = document.getElementById('renewPtCode');
+  if (ptCodeEl) { ptCodeEl.disabled = !!onlyCard; const ptCodeDiv = ptCodeEl.parentElement; if (ptCodeDiv) ptCodeDiv.style.display = onlyCard ? 'none' : ''; }
+  const renewGroupEl = document.getElementById('renewPtGroupField');
+  const renewGroupInput = document.getElementById('renewPtGroupId');
+  const hideGroup = !!onlyCard || !(trainingType === 'PT2:1' || trainingType === 'PT3:1');
+  if (renewGroupEl) renewGroupEl.classList.toggle('hidden', hideGroup);
+  if (renewGroupInput && hideGroup) { renewGroupInput.value = ''; renewGroupInput.readOnly = false; }
+
+  const groupEl = document.getElementById('renewGroupSizeField');
+  if (groupEl) groupEl.style.display = (showGroupSize && !onlyCard) ? 'block' : 'none';
+
+  const typeContainer = document.getElementById('renewMonthCardTypeContainer');
+  if (typeContainer) typeContainer.style.display = (!!onlyCard) ? 'none' : (showPT ? 'none' : '');
+
+  const typeEl = document.getElementById('renewTrainingType');
+  const pkgEl = document.getElementById('renewPackageCode');
+  const switchOn = document.getElementById('renewSwitchPackageToggle')?.checked;
+  if (typeEl) typeEl.disabled = !!onlyCard || !switchOn;
+  if (pkgEl) pkgEl.disabled = !!onlyCard || !switchOn;
+  const badge = document.getElementById('renewCurrentPkgBadge');
+  if (badge) badge.classList.toggle('hidden', !!onlyCard || switchOn);
+
+  const pkgContainer = pkgEl ? pkgEl.parentElement : null;
+  const sessionsEl = document.getElementById('sessions');
+  const sessionsContainer = sessionsEl ? sessionsEl.parentElement : null;
+  if (pkgContainer) pkgContainer.style.display = onlyCard ? 'none' : '';
+  if (sessionsContainer) sessionsContainer.style.display = onlyCard ? 'none' : '';
+
+  const startContainer = document.getElementById('renewStartDateContainer');
+  const expectedContainer = document.getElementById('renewExpectedActivationContainer');
+  if (startContainer && expectedContainer) {
+    if (onlyCard) {
+      startContainer.style.display = (mode === 'renewNow') ? '' : 'none';
+      expectedContainer.style.display = (mode === 'pendingLater') ? '' : 'none';
+    }
+  }
+
+  const renewMonthEl = document.getElementById('renewMonthCardFields');
+  if (renewMonthEl) renewMonthEl.classList.toggle('hidden', !(showPT || !!onlyCard));
+  updateRenewPackageOptions();
+  if (!showGroupSize) {
+    const groupSizeSelect = document.getElementById('renewGroupSize');
+    if (groupSizeSelect) groupSizeSelect.value = '1';
+  }
+
+  updateRenewPackageOptions();
+  updateConvertButtonVisibility();
+  refreshAptRenewStrategyVisibility();
+  const aptBox = document.getElementById('aptRenewStrategy');
+  if (aptBox && !aptBox.__wired) {
+    aptBox.__wired = true;
+    aptBox.querySelectorAll('input[name="aptRenewStrategy"]').forEach(r => {
+      r.addEventListener('change', applyAptRenewStrategy);
+    });
+    const startEl = document.getElementById('renewStartDate');
+    if (startEl) startEl.addEventListener('change', refreshAptPendingEligibility);
+  }
+  refreshRenewModeEligibility();
+}
+
+function generatePTGroupIdRenew() {
+  const packageCode = document.getElementById('renewPackageCode')?.value || '';
+  const trainingType = document.getElementById('renewTrainingType')?.value || '';
+  const input = document.getElementById('renewPtGroupId');
+  
+  if (input) {
+    if (trainingType !== 'PT2:1' && trainingType !== 'PT3:1') {
+      return;
+    }
+    
+    if (!packageCode) return;
+
+    const today = new Date();
+    const dd = String(today.getDate()).padStart(2, '0');
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const yyyy = today.getFullYear();
+    const dateStr = `${dd}${mm}${yyyy}`;
+    const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
+    
+    input.value = `${packageCode}_${dateStr}_${rand}`;
+    input.readOnly = false;
+  }
+}
+
+function toggleRenewModeFields() {
+  const mode = document.querySelector('input[name="renewMode"]:checked')?.value || 'renewNow';
+  const startContainer = document.getElementById('renewStartDateContainer');
+  const expectedContainer = document.getElementById('renewExpectedActivationContainer');
+  const submitBtn = document.getElementById('submitBtn');
+  if (mode === 'pendingLater') {
+    if (startContainer) startContainer.style.display = 'none';
+    if (expectedContainer) expectedContainer.style.display = '';
+    if (submitBtn) submitBtn.textContent = '✅ Đăng ký chờ kích hoạt';
+  } else {
+    if (startContainer) startContainer.style.display = '';
+    if (expectedContainer) expectedContainer.style.display = 'none';
+    if (submitBtn) submitBtn.textContent = '✅ Xác nhận gia hạn';
+  }
+}
+
+function setRenewMode(mode) {
+  const renewModeRenewEl = document.getElementById('renewModeRenew');
+  const renewModePendingEl = document.getElementById('renewModePending');
+  if (!renewModeRenewEl || !renewModePendingEl) return;
+  if (mode === 'pendingLater') {
+    renewModePendingEl.checked = true;
+    renewModeRenewEl.checked = false;
+  } else {
+    renewModeRenewEl.checked = true;
+    renewModePendingEl.checked = false;
+  }
+  toggleRenewModeFields();
+}
+
+function refreshRenewModeEligibility() {
+  const renewModeRenewEl = document.getElementById('renewModeRenew');
+  const renewModePendingEl = document.getElementById('renewModePending');
+  if (!renewModeRenewEl || !renewModePendingEl) return;
+  const pendingContainer = document.getElementById('renewModePendingContainer');
+  const modeHint = document.getElementById('renewModeHint');
+
+  const monthOnly = !!document.getElementById('renewMonthCardOnly')?.checked;
+  const aptStrategy = (typeof getAptRenewStrategy === 'function') ? getAptRenewStrategy() : '';
+  const monthOnlyEffective = monthOnly || aptStrategy === 'monthOnly';
+
+  const ctx = window.__renewSearchCtx || { isActive: false, forcePendingMode: false };
+  const card = window.__renewMonthCardStatus || null;
+  const monthCardActive = !!(card && card.isActive);
+
+  if (monthOnlyEffective) {
+    renewModeRenewEl.disabled = false;
+    renewModePendingEl.disabled = !monthCardActive;
+    if (pendingContainer) pendingContainer.style.display = monthCardActive ? '' : 'none';
+
+    if (!monthCardActive) {
+      setRenewMode('renewNow');
+      const startEl = document.getElementById('renewStartDate');
+      if (startEl) {
+        startEl.value = toDateInputValue(new Date());
+        setTimeout(() => { try { startEl.focus(); } catch (e) {} }, 50);
+      }
+      if (modeHint) {
+        modeHint.textContent = 'Thẻ đã hết hạn/hết buổi → gia hạn ngay.';
+        modeHint.classList.remove('hidden');
+      }
+    } else {
+      if (modeHint) {
+        modeHint.textContent = '';
+        modeHint.classList.add('hidden');
+      }
+      const end = parseDDMMYYYYToDate(card.endDate);
+      if (end) {
+        const activation = new Date(end);
+        activation.setDate(activation.getDate() + 1);
+        while (activation.getDay() === 0) activation.setDate(activation.getDate() + 1);
+        const expectedActivationInput = document.getElementById('renewExpectedActivationDate');
+        if (expectedActivationInput) expectedActivationInput.value = toDateInputValue(activation);
+      }
+    }
+    toggleRenewModeFields();
+    return;
+  }
+
+  if (modeHint) {
+    modeHint.textContent = '';
+    modeHint.classList.add('hidden');
+  }
+  if (pendingContainer) pendingContainer.style.display = '';
+  const disableRenewNow = !!(ctx.isActive || ctx.forcePendingMode);
+  renewModeRenewEl.disabled = disableRenewNow;
+  renewModePendingEl.disabled = !disableRenewNow;
+  setRenewMode(disableRenewNow ? 'pendingLater' : 'renewNow');
+}
+
+function searchStudentForRenew() {
+  clearRenewForm();
+  const renewNotif = document.getElementById('renewNotification');
+  if (renewNotif) renewNotif.innerHTML = '';
+  const studentId = document.getElementById('searchStudentId')?.value.trim().toUpperCase() || '';
+  const trainingType = document.getElementById('renewSearchTrainingType')?.value || '';
+  const infoBox = document.getElementById('renewStudentInfo');
+  if (!infoBox) return;
+
+  if (!studentId) {
+    infoBox.innerText = '❗ Vui lòng nhập mã học viên, tên hoặc SĐT.';
+    infoBox.className = 'text-red-600';
+    return;
+  }
+  if (!trainingType) {
+    infoBox.innerText = '❗ Vui lòng chọn hình thức tập trước khi tìm.';
+    infoBox.className = 'text-red-600';
+    return;
+  }
+
+  infoBox.innerText = '🔎 Đang tìm kiếm...';
+  infoBox.className = 'text-yellow-700';
+  setButtonLoading('renewSearchButton', true, 'Đang tìm...');
+
+  google.script.run
+    .withSuccessHandler(data => {
+      setButtonLoading('renewSearchButton', false);
+      if (!data || Object.keys(data).length === 0) {
+        infoBox.innerText = '❌ Không tìm thấy học viên.';
+        infoBox.className = 'text-red-600';
+        document.getElementById('renewForm')?.classList.add('hidden');
+        return;
+      }
+
+      let warningHtml = '';
+      let forcePendingMode = false;
+      if (data.status === 'not_eligible') {
+        warningHtml = `
+          <div class="bg-yellow-100 text-yellow-800 p-4 rounded-lg border border-yellow-300 mb-3">
+            ${data.message}
+          </div>
+        `;
+        forcePendingMode = true;
+      }
+
+      let startDate = new Date();
+      const today = new Date(); today.setHours(0,0,0,0);
+      const [d,m,y] = (data.endDate || '').split('/');
+      const endDate = (!d || !m || !y) ? new Date(0) : new Date(+y, m-1, +d);
+      if (endDate >= today && parseInt(data.remainingSessions || 0) > 0) {
+        startDate = new Date(endDate);
+        startDate.setDate(endDate.getDate() + 1);
+      } else startDate = new Date(today);
+      while (startDate.getDay() === 0) startDate.setDate(startDate.getDate() + 1);
+
+      document.getElementById('studentId').value = data.studentId || '';
+      document.getElementById('renewStartDate').value = toDateInputValue(startDate);
+      document.getElementById('sheetName').value = data.sheetName || '';
+
+      const isActive = (endDate >= today && parseInt(data.remainingSessions || 0) > 0);
+      const convertBtn = document.getElementById('convertToNonPTBtn');
+      if (convertBtn) {
+        const isAPT = String(data.studentId || '').toUpperCase().startsWith('APT');
+        const shouldShow = isAPT && !isActive;
+        convertBtn.classList.toggle('hidden', !shouldShow);
+      }
+      const renewModeRenewEl = document.getElementById('renewModeRenew');
+      const renewModePendingEl = document.getElementById('renewModePending');
+      window.__renewSearchCtx = { isActive, forcePendingMode };
+      if (renewModeRenewEl && renewModePendingEl) {
+        const disableRenewNow = isActive || forcePendingMode;
+        renewModeRenewEl.checked = !disableRenewNow;
+        renewModePendingEl.checked = disableRenewNow;
+        renewModeRenewEl.disabled = disableRenewNow;
+        renewModePendingEl.disabled = !disableRenewNow;
+      }
+      let activationDate = new Date(startDate);
+      if (isActive) {
+        activationDate = new Date(endDate);
+        activationDate.setDate(endDate.getDate() + 1);
+        while (activationDate.getDay() === 0) activationDate.setDate(activationDate.getDate() + 1);
+      }
+      const expectedActivationInput = document.getElementById('renewExpectedActivationDate');
+      if (expectedActivationInput) expectedActivationInput.value = toDateInputValue(activationDate);
+      toggleRenewModeFields();
+
+      let statusBanner = '';
+      if (!forcePendingMode) {
+        if (isActive) {
+          statusBanner = `<div class="bg-blue-50 text-blue-800 p-2 rounded mb-2">✅ Còn hạn: ${data.remainingSessions || 0} buổi, đến ${data.endDate || ''}. Nếu muốn đăng ký trước, hãy chọn "Đăng ký chờ" hoặc bật "Đổi gói".</div>`;
+        } else {
+          statusBanner = `<div class="bg-red-100 text-red-800 p-2 rounded mb-2">⛔ Đã hết hạn. Vui lòng chọn "Gia hạn ngay" hoặc bật "Đổi gói" nếu muốn chuyển gói.</div>`;
+        }
+      }
+      const finalBanner = forcePendingMode ? warningHtml : statusBanner;
+      const infoHtml = `
+        ${finalBanner}
+        <div class="bg-blue-200 text-black p-4 rounded-xl border border-slate-700 overflow-auto w-full">
+          <table class="min-w-full text-sm text-center font-medium table-auto">
+            <thead class="bg-blue-600 text-white">
+              <tr>
+                <th class="px-3 py-2">Mã HV</th>
+                <th class="px-3 py-2">Họ tên</th>
+                <th class="px-3 py-2">SĐT</th>
+                <th class="px-3 py-2">Gói Hiện tại</th>
+                <th class="px-3 py-2">Thời gian</th>
+                <th class="px-3 py-2">Còn lại</th>
+              </tr>
+            </thead>
+            <tbody class="bg-blue-50">
+              <tr>
+                <td class="px-3 py-2">${data.studentId || ''}</td>
+                <td class="px-3 py-2">${data.fullName || ''}</td>
+                <td class="px-3 py-2">${data.phone || ''}</td>
+                <td class="px-3 py-2">${data.packageCode || ''}</td>
+                <td class="px-3 py-2">${data.startDate || ''} → ${data.endDate || ''}</td>
+                <td class="px-3 py-2">${data.remainingSessions || 0} buổi</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>`;
+      infoBox.innerHTML = data.hasPending ? `${warningHtml}` : infoHtml;
+      infoBox.className = forcePendingMode ? 'text-yellow-700' : (isActive ? 'text-green-800' : 'text-red-800');
+      document.getElementById('renewForm')?.classList.remove('hidden');
+
+      let renewTrainingTypeValue = 'NonPT';
+      if (data.trainingType && data.trainingType.startsWith('PT')) {
+        renewTrainingTypeValue = data.trainingType;
+      }
+      document.getElementById('renewTrainingType').value = renewTrainingTypeValue;
+      const curPkgEl = document.getElementById('currentPackageCode'); if (curPkgEl) curPkgEl.value = data.packageCode || '';
+      const renewTrainingTypeEl = document.getElementById('renewTrainingType');
+      if (renewTrainingTypeEl) renewTrainingTypeEl.disabled = true;
+      const renewTrainingTypeContainer = document.getElementById('renewTrainingTypeContainer');
+      if (renewTrainingTypeContainer) renewTrainingTypeContainer.classList.add('hidden');
+      toggleRenewPTFields();
+      updateRenewPackageOptions();
+      const pkgSel = document.getElementById('renewPackageCode'); if (pkgSel && data.packageCode) pkgSel.value = data.packageCode;
+      updateConvertButtonVisibility();
+      
+      // Xử lý thông tin thẻ tháng đã được gộp trong kết quả trả về
+      const card = data.monthCard;
+      window.__renewMonthCardStatus = card || null;
+      const hint = document.getElementById('renewMonthCardHint');
+      const fields = document.getElementById('renewMonthCardFields');
+      const cb = document.getElementById('renewIssueMonthCard');
+      const typeSel = document.getElementById('renewMonthCardType');
+      const typeContainer = document.getElementById('renewMonthCardTypeContainer');
+      const showPT = (renewTrainingTypeValue && renewTrainingTypeValue.startsWith('PT'));
+      if (fields) fields.classList.toggle('hidden', !showPT);
+      if (typeSel) typeSel.value = 'PT';
+      if (typeContainer) typeContainer.style.display = showPT ? 'none' : '';
+      const isAPT = String(data.studentId || '').toUpperCase().startsWith('APT');
+      if (cb) cb.checked = isAPT ? false : !!(card && card.shouldIssue);
+      if (hint) {
+        hint.classList.remove('hidden');
+        let base = 'Chưa có thẻ tháng';
+        if (card && card.exists) {
+          if (card.state === 'Chờ kích hoạt') {
+            base = `Thẻ tháng chờ kích hoạt: bắt đầu ${formatDDMMYYYY(card.startDate)}, hạn đến ${formatDDMMYYYY(card.endDate)}`;
+          } else if (card.isActive) {
+            base = `Có thẻ ${card.state} còn ${card.remain} buổi: bắt đầu ${formatDDMMYYYY(card.startDate)}, hạn đến ${formatDDMMYYYY(card.endDate)}`;
+          } else {
+            base = 'Thẻ tháng đã hết hạn';
+          }
+        }
+        if (showPT) base += ` | Gói PT: còn ${data.remainingSessions} buổi, hạn đến ${formatDDMMYYYY(data.endDate)}`;
+        hint.textContent = base;
+      }
+      refreshAptRenewStrategyVisibility();
+      if (isAPT) {
+        const ptOnly = document.querySelector('input[name="aptRenewStrategy"][value="ptOnly"]');
+        if (ptOnly) ptOnly.checked = true;
+        applyAptRenewStrategy();
+      }
+      refreshAptPendingEligibility();
+      refreshRenewModeEligibility();
+
+      if (data.hasPending) {
+        const renewFormElHide = document.getElementById('renewForm');
+        if (renewFormElHide) renewFormElHide.classList.add('hidden');
+        const convertBtn2 = document.getElementById('convertToNonPTBtn');
+        if (convertBtn2) convertBtn2.classList.add('hidden');
+        const renewModePendingEl2 = document.getElementById('renewModePending');
+        const renewModeRenewEl2 = document.getElementById('renewModeRenew');
+        const expectedActivationInput2 = document.getElementById('renewExpectedActivationDate');
+        const submitBtn = document.getElementById('submitBtn');
+        if (renewModePendingEl2) renewModePendingEl2.disabled = true;
+        if (renewModeRenewEl2) renewModeRenewEl2.disabled = isActive;
+        if (expectedActivationInput2 && data.pendingExpectedActivationDate) {
+          expectedActivationInput2.value = data.pendingExpectedActivationDate;
+        }
+        const expectedActivationContainer = document.getElementById('renewExpectedActivationContainer');
+        const startContainer2 = document.getElementById('renewStartDateContainer');
+        const pendingOptionContainer = document.getElementById('renewModePendingContainer');
+        const hasPendingBadge = document.getElementById('hasPendingBadge');
+        if (expectedActivationContainer) expectedActivationContainer.style.display = '';
+        if (startContainer2) startContainer2.style.display = 'none';
+        if (pendingOptionContainer) pendingOptionContainer.style.display = 'none';
+        if (hasPendingBadge) hasPendingBadge.classList.remove('hidden');
+        if (submitBtn && isActive) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Đã có gói chờ';
+        }
+      } else {
+        const pendingOptionContainer2 = document.getElementById('renewModePendingContainer');
+        const hasPendingBadge2 = document.getElementById('hasPendingBadge');
+        if (pendingOptionContainer2) pendingOptionContainer2.style.display = '';
+        if (hasPendingBadge2) hasPendingBadge2.classList.add('hidden');
+      }
+    })
+    .withFailureHandler(err => {
+      setButtonLoading('renewSearchButton', false);
+      infoBox.innerText = `❌ Lỗi: ${err.message}`;
+      infoBox.className = 'text-red-600';
+      document.getElementById('renewForm')?.classList.add('hidden');
+    })
+    .getStudentForRenew(studentId, trainingType);
+}
+
+function clearRenewForm() {
+  const el = document.getElementById('renewForm');
+  if (!el) return;
+  document.getElementById('renewPackageCode').value = '';
+  document.getElementById('sessions').value = '';
+  document.getElementById('renewTotalPrice').value = '0 VNĐ';
+  document.getElementById('renewStartDate').value = '';
+  document.getElementById('renewPaymentStatus').value = 'Đã thanh toán';
+  document.getElementById('renewPtCode').value = '';
+  document.getElementById('notes').value = '';
+  document.getElementById('notify').innerHTML = '';
+  document.getElementById('renewStudentInfo').innerHTML = '';
+  el.classList.add('hidden');
+  const convertBtn = document.getElementById('convertToNonPTBtn');
+  if (convertBtn) convertBtn.classList.add('hidden');
+
+  document.getElementById('renewSwitchPackageToggle').checked = false;
+  document.getElementById('renewIssueMonthCard').checked = false;
+  document.getElementById('renewMonthCardOnly').checked = false;
+  document.getElementById('renewDiscountTypeAmount').checked = false;
+  document.getElementById('renewDiscountTypePercent').checked = false;
+  document.getElementById('renewDiscountAmount').value = '';
+  document.getElementById('renewDiscountPercent').value = '';
+  document.getElementById('renewDiscountAmount').disabled = true;
+  document.getElementById('renewDiscountPercent').disabled = true;
+  updateRenewPackageOptions();
+  updateConvertButtonVisibility();
+  window.__renewMonthCardStatus = null;
+  window.__renewSearchCtx = null;
+}
+
+function validateRenewalForm() {
+  const errors = [];
+  const mode = document.querySelector('input[name="renewMode"]:checked')?.value || 'renewNow';
+  
+  const studentId = document.getElementById('studentId')?.value;
+  if (!studentId) errors.push('Mã học viên');
+  
+  const packageCode = document.getElementById('renewPackageCode')?.value;
+  if (!packageCode) errors.push('Gói mới');
+  
+  const sessions = document.getElementById('sessions')?.value;
+  if (!sessions || sessions <= 0) errors.push('Số buổi');
+  
+  const startDate = document.getElementById('renewStartDate')?.value;
+  const expectedActivationDate = document.getElementById('renewExpectedActivationDate')?.value;
+  if (mode === 'renewNow') {
+    if (!startDate) errors.push('Ngày bắt đầu');
+  } else {
+    if (!expectedActivationDate) errors.push('Ngày kích hoạt dự kiến');
+  }
+  
+  const trainingType = document.getElementById('renewTrainingType')?.value;
+  const onlyCard = document.getElementById('renewMonthCardOnly')?.checked;
+  if (!onlyCard && trainingType && trainingType.startsWith('PT')) {
+    const ptCode = document.getElementById('renewPtCode')?.value;
+    if (!ptCode) errors.push('Mã PT');
+  }
+  
+  return errors;
+}
+
+function submitRenewalForm() {
+  const notification = document.getElementById('renewNotification');
+  const mode = document.querySelector('input[name="renewMode"]:checked')?.value || 'renewNow';
+  
+  const errors = validateRenewalForm();
+  if (errors.length > 0) {
+    showError('renewNotification', `Vui lòng điền đầy đủ: ${errors.join(', ')}`);
+    return;
+  }
+  
+  setButtonLoading('submitBtn', true, 'Đang xử lý...');
+  showLoading('renewNotification', mode === 'pendingLater' ? 'Đang đăng ký gói chờ kích hoạt...' : 'Đang xử lý gia hạn...');
+  
+  const paymentStatus = document.getElementById('renewPaymentStatus')?.value || 'Đã thanh toán';
+  const paymentMethod = paymentStatus === 'Chưa thanh toán'
+    ? ''
+    : (document.getElementById('renewPaymentMethod')?.value || 'Tiền mặt');
+  const aptStrategy = getAptRenewStrategy();
+  const monthCardAction = (aptStrategy === 'ptPlusMonthPending')
+    ? 'pendingIfNeeded'
+    : ((document.getElementById('renewIssueMonthCard')?.checked || false) ? 'renewOrPending' : 'none');
+  const commonData = {
+    studentId: document.getElementById('studentId').value,
+    sheetName: document.getElementById('sheetName').value,
+    trainingType: document.getElementById('renewTrainingType').value,
+    packageCode: document.getElementById('renewPackageCode').value,
+    sessions: document.getElementById('sessions').value,
+    price: document.getElementById('renewPackageCode').selectedOptions[0]?.dataset.price || 0,
+    ptCode: document.getElementById('renewPtCode')?.value || '',
+    ptGroupId: document.getElementById('renewPtGroupId')?.value || '',
+    issueMonthCard: document.getElementById('renewIssueMonthCard')?.checked || false,
+    monthCardAction,
+    monthCardSegment: document.getElementById('renewMonthCardSegment')?.value || 'chungCu',
+    monthCardIsStudent: !!document.getElementById('renewMonthCardIsStudent')?.checked,
+    paymentStatus: paymentStatus,
+    paymentMethod: paymentMethod,
+    cashPaid: parseMoney(document.getElementById('renewCashPaid')?.value || '0'),
+    transferPaid: parseMoney(document.getElementById('renewTransferPaid')?.value || '0'),
+    staff: (typeof getStaffName === 'function') ? getStaffName() : 'Lễ tân',
+    notes: document.getElementById('renewNotes').value,
+    referrer: document.getElementById('renewReferrer')?.value || '',
+    discountAmount: parseMoney(document.getElementById('renewDiscountAmount')?.value || '0'),
+    discountPercent: parseFloat(document.getElementById('renewDiscountPercent')?.value || '0')
+  };
+  const renewData = { ...commonData, startDate: document.getElementById('renewStartDate').value };
+  const pendingData = { ...commonData, expectedActivationDate: document.getElementById('renewExpectedActivationDate')?.value || '' };
+
+  const runner = google.script.run
+    .withSuccessHandler(result => {
+      setButtonLoading('submitBtn', false);
+      
+      if (result.status === 'success') {
+        let renewNotificationContent = '';
+        if (mode === 'pendingLater') {
+          renewNotificationContent = `
+            <div class="space-y-1 text-sm">
+              <div><strong>Mã HV:</strong> ${result.studentId}</div>
+              <div><strong>Họ tên:</strong> ${result.fullName}</div>
+              <div><strong>Gói đăng ký:</strong> ${result.packageCode}</div>
+              <div><strong>Trạng thái:</strong> Chờ kích hoạt</div>
+              <div><strong>Giá:</strong> ${formatMoney(result.price, true)}${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+          if (result.monthCardPrice && Number(result.monthCardPrice) > 0) {
+            renewNotificationContent += `<div><strong>Thẻ tháng:</strong> ${formatMoney(result.monthCardPrice, true)} (26 buổi)${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+            const uiTotal = document.getElementById('renewTotalPrice')?.value || formatMoney(result.totalPrice, true);
+            renewNotificationContent += `<div class="text-blue-700"><strong>Tổng thanh toán:</strong> ${uiTotal}</div>`;
+          }
+        } else {
+          renewNotificationContent = `
+            <div class="space-y-1 text-sm">
+              <div><strong>Mã HV:</strong> ${result.studentId}</div>
+              <div><strong>Họ tên:</strong> ${result.fullName}</div>
+              <div><strong>Gói mới:</strong> ${result.packageCode}</div>
+              <div><strong>Thời gian:</strong> ${result.startDate} → ${result.endDate}</div>
+              <div><strong>Giá:</strong> ${formatMoney(result.price, true)}${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+          if (result.monthCardPrice && Number(result.monthCardPrice) > 0) {
+            renewNotificationContent += `<div><strong>Thẻ tháng:</strong> ${formatMoney(result.monthCardPrice, true)} (26 buổi)${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+            const uiTotal = document.getElementById('renewTotalPrice')?.value || formatMoney(result.totalPrice, true);
+            renewNotificationContent += `<div class="text-blue-700"><strong>Tổng thanh toán:</strong> ${uiTotal}</div>`;
+          }
+        }
+        
+        if (result.ptCode && result.ptName) {
+          renewNotificationContent += `<div><strong>HLV:</strong> ${result.ptName} (${result.ptCode})</div>`;
+        }
+        
+        if (mode !== 'pendingLater') {
+          if (result.ptCode && result.preservedSessions && result.preservedSessions > 0) {
+            renewNotificationContent += `<div class="text-blue-600"><strong>🔄 Bảo lưu:</strong> ${result.preservedSessions} buổi từ gói cũ</div>`;
+          }
+        }
+        
+        if (result.promotion && result.promotion.applied) {
+          renewNotificationContent += `<div class="text-green-600"><strong>🎉 Khuyến mãi:</strong> ${result.promotion.description}. Cụ thể:</div>`;
+          if (result.promotion.bonusSessions > 0) {
+            renewNotificationContent += `<div class="text-blue-600"><strong>✨ Tặng thêm:</strong> ${result.promotion.bonusSessions} buổi tập</div>`;
+          }
+          if (result.promotion.saunaBonus > 0) {
+            renewNotificationContent += `<div class="text-blue-600"><strong>✨ Tặng thêm:</strong> ${result.promotion.saunaBonus} buổi xông hơi/VLTL</div>`;
+          }
+        }
+        
+        renewNotificationContent += `</div>`;
+        showSuccess('renewNotification', renewNotificationContent);
+        clearRenewForm();
+        const searchInput = document.getElementById('searchStudentId');
+        const searchType = document.getElementById('renewSearchTrainingType');
+        if (searchInput) searchInput.value = '';
+        if (searchType) searchType.value = '';
+        document.getElementById('renewStudentInfo').innerHTML = '';
+      } else {
+        showError('renewNotification', 'Có lỗi xảy ra trong quá trình gia hạn.');
+      }
+    })
+    .withFailureHandler(error => {
+      setButtonLoading('submitBtn', false);
+      showError('renewNotification', error.message || error);
+    });
+  const monthCardOnlyChecked = document.getElementById('renewMonthCardOnly')?.checked;
+  if (monthCardOnlyChecked) {
+    const startDateVal = (mode === 'pendingLater') ? (document.getElementById('renewExpectedActivationDate')?.value || '')
+                                                  : (document.getElementById('renewStartDate')?.value || '');
+    const mcData = {
+      studentId: document.getElementById('studentId').value,
+      startDate: startDateVal,
+      monthCardSegment: document.getElementById('renewMonthCardSegment')?.value || 'chungCu',
+      monthCardIsStudent: !!document.getElementById('renewMonthCardIsStudent')?.checked,
+      paymentStatus: document.getElementById('renewPaymentStatus')?.value || 'Đã thanh toán',
+      notes: document.getElementById('renewNotes')?.value || '',
+      discountAmount: parseMoney(document.getElementById('renewDiscountAmount')?.value || '0'),
+      discountPercent: parseFloat(document.getElementById('renewDiscountPercent')?.value || '0')
+    };
+    runner.renewMonthCardOnly(mcData);
+  } else if (mode === 'pendingLater') {
+    runner.registerPendingPackage({
+      studentId: document.getElementById('studentId').value,
+      sheetName: document.getElementById('sheetName').value,
+      trainingType: document.getElementById('renewTrainingType').value,
+      packageCode: document.getElementById('renewPackageCode').value,
+      sessions: document.getElementById('sessions').value,
+      price: document.getElementById('renewPackageCode').selectedOptions[0]?.dataset.price || 0,
+      ptCode: document.getElementById('renewPtCode')?.value || '',
+      expectedActivationDate: document.getElementById('renewExpectedActivationDate')?.value || '',
+      paymentStatus: document.getElementById('renewPaymentStatus').value,
+      notes: document.getElementById('renewNotes').value,
+      referrer: document.getElementById('renewReferrer')?.value || '',
+      discountAmount: parseMoney(document.getElementById('renewDiscountAmount')?.value || '0'),
+      discountPercent: parseFloat(document.getElementById('renewDiscountPercent')?.value || '0'),
+      issueMonthCard: document.getElementById('renewIssueMonthCard')?.checked || false,
+      monthCardSegment: document.getElementById('renewMonthCardSegment')?.value || 'chungCu',
+      ptGroupId: document.getElementById('renewPtGroupId')?.value || ''
+    });
+  } else {
+    runner.renewStudent({
+      studentId: document.getElementById('studentId').value,
+      sheetName: document.getElementById('sheetName').value,
+      trainingType: document.getElementById('renewTrainingType').value,
+      packageCode: document.getElementById('renewPackageCode').value,
+      sessions: document.getElementById('sessions').value,
+      price: document.getElementById('renewPackageCode').selectedOptions[0]?.dataset.price || 0,
+      ptCode: document.getElementById('renewPtCode')?.value || '',
+      paymentStatus: document.getElementById('renewPaymentStatus').value,
+      notes: document.getElementById('renewNotes').value,
+      referrer: document.getElementById('renewReferrer')?.value || '',
+      discountAmount: parseMoney(document.getElementById('renewDiscountAmount')?.value || '0'),
+      discountPercent: parseFloat(document.getElementById('renewDiscountPercent')?.value || '0'),
+      startDate: document.getElementById('renewStartDate').value,
+      issueMonthCard: document.getElementById('renewIssueMonthCard')?.checked || false,
+      monthCardSegment: document.getElementById('renewMonthCardSegment')?.value || 'chungCu'
+    });
+  }
+}
+
+function confirmAndRenew() {
+  const mode = document.querySelector('input[name="renewMode"]:checked')?.value || 'renewNow';
+  const studentId = document.getElementById('studentId')?.value;
+  if (!studentId) {
+    showError('renewNotification', 'Không có mã học viên. Hãy tra cứu lại.');
+    return;
+  }
+
+  const confirmMsg = mode === 'pendingLater' ? 'Bạn chắc chắn muốn đăng ký gói chờ cho học viên này?' : 'Bạn chắc chắn muốn gia hạn học viên này?';
+  if (!confirm(confirmMsg)) return;
+  
+  submitRenewalForm();
+}
+
+function updateConvertButtonVisibility() {
+  const convertBtn = document.getElementById('convertToNonPTBtn');
+  const convertPTBtn = document.getElementById('convertToPTBtn');
+  const submitBtn = document.getElementById('submitBtn');
+  if (!convertBtn || !convertPTBtn || !submitBtn) return;
+  const switchPkg = !!document.getElementById('renewSwitchPackageToggle')?.checked;
+  const monthCardOnlyChecked = !!document.getElementById('renewMonthCardOnly')?.checked;
+  const trainingTypeVal = document.getElementById('renewTrainingType')?.value || '';
+  const studentIdVal = document.getElementById('studentId')?.value || '';
+  const isAPT = String(studentIdVal || '').toUpperCase().startsWith('APT');
+  const isAG = String(studentIdVal || '').toUpperCase().startsWith('AG');
+  const changingType = switchPkg && !monthCardOnlyChecked;
+  const showConvertToNonPT = changingType && isAPT && trainingTypeVal === 'NonPT';
+  const showConvertToPT = changingType && isAG && trainingTypeVal.startsWith('PT');
+  convertBtn.classList.toggle('hidden', !showConvertToNonPT);
+  convertPTBtn.classList.toggle('hidden', !showConvertToPT);
+  submitBtn.disabled = (showConvertToNonPT || showConvertToPT);
+  submitBtn.textContent = submitBtn.disabled ? 'Đang chuyển đổi' : (document.querySelector('input[name=\"renewMode\"]:checked')?.value === 'pendingLater' ? '✅ Đăng ký chờ kích hoạt' : '✅ XÁC NHẬN GIA HẠN');
+}
+
+function convertToNonPT() {
+  const studentId = document.getElementById('studentId')?.value || '';
+  if (!studentId || !/^APT\d{3}$/i.test(studentId)) {
+    showError('renewNotification', 'Vui lòng tra cứu học viên PT hợp lệ (APTxxx) trước.');
+    return;
+  }
+  const packageCode = document.getElementById('renewPackageCode')?.value || '';
+  if (!packageCode) {
+    showError('renewNotification', 'Vui lòng chọn gói Tự tập để chuyển.');
+    return;
+  }
+  if (packageCode.startsWith('PT')) {
+    showError('renewNotification', 'Gói đang chọn là PT. Bật “Đổi gói đăng ký khác” và chọn gói Tự tập.');
+    return;
+  }
+  const startDate = document.getElementById('renewStartDate')?.value || '';
+  if (!startDate) {
+    showError('renewNotification', 'Vui lòng chọn ngày bắt đầu cho gói Tự tập.');
+    return;
+  }
+  const paymentStatus = document.getElementById('renewPaymentStatus')?.value || 'Đã thanh toán';
+  const notes = document.getElementById('renewNotes')?.value || '';
+  const referrer = document.getElementById('renewReferrer')?.value || '';
+  const discountAmount = parseMoney(document.getElementById('renewDiscountAmount')?.value || '0');
+  const discountPercent = parseFloat(document.getElementById('renewDiscountPercent')?.value || '0');
+
+  const btn = document.getElementById('convertToNonPTBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Đang chuyển...'; }
+  showLoading('renewNotification', 'Đang chuyển sang Tự tập...');
+
+  google.script.run
+    .withSuccessHandler(result => {
+      if (btn) { btn.disabled = false; btn.textContent = '↔️ CHUYỂN SANG TỰ TẬP'; }
+      if (result && result.status === 'success') {
+        let content = `
+          <div class="space-y-1 text-sm">
+            <div><strong>Mã HV mới:</strong> ${result.studentId}</div>
+            <div><strong>Họ tên:</strong> ${result.fullName}</div>
+            <div><strong>Gói Tự tập:</strong> ${result.packageCode}</div>
+            <div><strong>Thời gian:</strong> ${result.startDate} → ${result.endDate}</div>
+            <div><strong>Giá:</strong> ${formatMoney(result.price, true)}</div>
+          </div>`;
+        showSuccess('renewNotification', content);
+        clearRenewForm();
+        const searchInput = document.getElementById('searchStudentId');
+        const searchType = document.getElementById('renewSearchTrainingType');
+        if (searchInput) searchInput.value = '';
+        if (searchType) searchType.value = '';
+        document.getElementById('renewStudentInfo').innerHTML = '';
+      } else {
+        showError('renewNotification', 'Có lỗi khi chuyển sang Tự tập.');
+      }
+    })
+    .withFailureHandler(err => {
+      if (btn) { btn.disabled = false; btn.textContent = '↔️ CHUYỂN SANG TỰ TẬP'; }
+      showError('renewNotification', err && err.message ? err.message : String(err));
+    })
+    .registerNonPTFromPT({
+      ptStudentId: studentId,
+      packageCode,
+      startDate,
+      paymentStatus,
+      notes,
+      referrer,
+      discountAmount,
+      discountPercent
+    });
+}
+
+function convertToPT() {
+  const studentId = document.getElementById('studentId')?.value || '';
+  if (!studentId || !/^AG\d{3}$/i.test(studentId)) {
+    showError('renewNotification', 'Vui lòng tra cứu học viên Tự tập hợp lệ (AGxxx) trước.');
+    return;
+  }
+  const packageCode = document.getElementById('renewPackageCode')?.value || '';
+  if (!packageCode || !packageCode.startsWith('PT')) {
+    showError('renewNotification', 'Vui lòng chọn gói PT để chuyển.');
+    return;
+  }
+  const startDate = document.getElementById('renewStartDate')?.value || '';
+  if (!startDate) {
+    showError('renewNotification', 'Vui lòng chọn ngày bắt đầu cho gói PT.');
+    return;
+  }
+  const ptCode = document.getElementById('renewPtCode')?.value || '';
+  if (!ptCode) {
+    showError('renewNotification', 'Vui lòng chọn mã HLV cho gói PT.');
+    return;
+  }
+  const paymentStatus = document.getElementById('renewPaymentStatus')?.value || 'Đã thanh toán';
+  const notes = document.getElementById('renewNotes')?.value || '';
+  const referrer = document.getElementById('renewReferrer')?.value || '';
+  const discountAmount = parseMoney(document.getElementById('renewDiscountAmount')?.value || '0');
+  const discountPercent = parseFloat(document.getElementById('renewDiscountPercent')?.value || '0');
+  const monthCardSegment = document.getElementById('renewMonthCardSegment')?.value || 'chungCu';
+  const ptGroupId = document.getElementById('renewPtGroupId')?.value || '';
+  const isGroupPkg = packageCode.startsWith('PT2:1:') || packageCode.startsWith('PT3:1:');
+  if (isGroupPkg && !ptGroupId) {
+    showError('renewNotification', 'Vui lòng bấm “Tạo mã” và nhập Mã nhóm PT trước khi chuyển.');
+    return;
+  }
+  const convertBtn = document.getElementById('convertToPTBtn');
+  if (convertBtn && convertBtn.disabled) return;
+  if (convertBtn) { convertBtn.disabled = true; convertBtn.textContent = 'Đang xử lý...'; }
+  showLoading('renewNotification', 'Đang chuyển sang Tập với HLV...');
+  google.script.run
+    .withSuccessHandler(res => {
+      if (convertBtn) { convertBtn.disabled = false; convertBtn.textContent = '↔️ CHUYỂN SANG TẬP VỚI HLV'; }
+      if (res && res.status === 'success') {
+        let content = `
+          <div class="space-y-1 text-sm">
+            <div><strong>Mã HV mới:</strong> ${res.studentId}</div>
+            <div><strong>Họ tên:</strong> ${res.fullName}</div>
+            <div><strong>Gói PT:</strong> ${res.packageCode}</div>
+            <div><strong>Thời gian:</strong> ${res.startDate} → ${res.endDate}</div>
+            <div><strong>Giá:</strong> ${formatMoney(res.price, true)}</div>`;
+        if (res.monthCardPrice && Number(res.monthCardPrice) > 0) {
+          content += `<div><strong>Thẻ tháng:</strong> ${formatMoney(res.monthCardPrice, true)} (${res.monthCardSessions || 26} buổi)</div>`;
+        }
+        if (res.promotion && res.promotion.applied) {
+          content += `<div class="text-green-700"><strong>Khuyến mãi:</strong> ${res.promotion.description || ''}</div>`;
+        }
+        if (res.ptCode && res.ptName) {
+          content += `<div><strong>HLV:</strong> ${res.ptName} (${res.ptCode})</div>`;
+        }
+        if (isGroupPkg && ptGroupId) {
+          content += `<div><strong>Mã nhóm PT:</strong> ${ptGroupId}</div>`;
+        }
+        content += `</div>`;
+        showSuccess('renewNotification', content);
+        clearRenewForm();
+        content += `</div>`;
+        showSuccess('renewNotification', content);
+        clearRenewForm();
+      } else {
+        showError('renewNotification', res && res.message ? res.message : 'Có lỗi xảy ra khi chuyển sang PT.');
+      }
+    })
+    .withFailureHandler(err => {
+      if (convertBtn) { convertBtn.disabled = false; convertBtn.textContent = '↔️ CHUYỂN SANG TẬP VỚI HLV'; }
+      showError('renewNotification', err && err.message ? err.message : String(err));
+    })
+    .registerPTFromNonPT({
+      nonPtStudentId: studentId,
+      packageCode,
+      startDate,
+      paymentStatus,
+      notes,
+      referrer,
+      ptCode,
+      discountAmount,
+      discountPercent,
+      monthCardSegment,
+      issueMonthCard: document.getElementById('renewIssueMonthCard')?.checked || false,
+      ptGroupId: ptGroupId
+    });
+}
+</script>

@@ -1,0 +1,58 @@
+<script>
+function startQRScan() {
+  if (qrScanner) return;
+  const resultDiv = document.getElementById('result');
+  if (resultDiv) {
+    resultDiv.innerText = 'Đang khởi động camera... Đưa mã QR vào khung quét.';
+    resultDiv.className = 'bg-yellow-200 text-yellow-800 p-2 rounded mt-2';
+  }
+  const qrBoxSize = Math.min(window.innerWidth * 0.8, 400);
+  qrScanner = new Html5Qrcode('reader');
+  qrScanner.start(
+    { facingMode: 'environment' },
+    { fps: 10, qrbox: { width: qrBoxSize, height: qrBoxSize } },
+    (qrCodeMessage) => {
+      if (!/^[a-zA-Z0-9]+$/.test(qrCodeMessage)) {
+        if (resultDiv) {
+          resultDiv.innerText = 'Mã QR không hợp lệ. Hãy thử lại.';
+          resultDiv.className = 'bg-red-200 text-red-800 p-2 rounded mt-2';
+        }
+        return;
+      }
+      if (qrScanner.__processing) return;
+      qrScanner.__processing = true;
+      if (resultDiv) {
+        resultDiv.innerText = 'Đang xử lý mã QR...';
+        resultDiv.className = 'bg-yellow-200 text-yellow-800 p-2 rounded mt-2';
+      }
+      submitCheckInCaller(qrCodeMessage, 'qr');
+      stopQRScan();
+    },
+    (error) => {
+      console.warn('QR Scan warning:', error);
+    }
+  ).catch(err => {
+    if (resultDiv) {
+      resultDiv.innerText = `Không thể khởi động camera: ${err && err.message ? err.message : err}`;
+      resultDiv.className = 'bg-red-200 text-red-800 p-2 rounded mt-2';
+    }
+    qrScanner = null;
+  });
+}
+
+function stopQRScan() {
+  if (!qrScanner) return;
+  qrScanner.stop().then(() => {
+    qrScanner.clear();
+    qrScanner = null;
+    const resultDiv = document.getElementById('result');
+    if (resultDiv) {
+      resultDiv.innerText = 'Đã dừng quét.';
+      resultDiv.className = '';
+    }
+  }).catch(err => {
+    console.error('Stop QR Scan Error:', err);
+    qrScanner = null;
+  });
+}
+</script>

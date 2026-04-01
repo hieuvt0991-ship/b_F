@@ -1,0 +1,156 @@
+<div id="pendingPackageTab" class="tab-content bg-white p-6 rounded-lg shadow-lg" style="display: none;">
+  <h2 class="text-xl font-bold mb-6">Đăng ký gói tập chờ kích hoạt</h2>
+  <div class="grid grid-cols-3 gap-4 mb-4">
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Mã HV/Tên/SĐT</label>
+      <input id="pendingSearchStudentId" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập mã học viên, tên hoặc SĐT">
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Hình thức tập</label>
+      <select id="pendingSearchTrainingType" class="w-full p-2 border rounded text-sm">
+        <option value="NonPT">Tự tập (NonPT)</option>
+        <option value="PT1:1">Huấn luyện viên 1:1 (PT1:1)</option>
+        <option value="PT2:1">Huấn luyện viên 2:1 (PT2:1)</option>
+        <option value="PT3:1">Huấn luyện viên 3:1 (PT3:1)</option>
+      </select>
+    </div>
+    <div class="flex items-end">
+      <button type="button" id="pendingSearchButton" onclick="searchStudentForPending()" class="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">🔎 Tìm học viên</button>
+    </div>
+  </div>
+  <div id="pendingNotification" class="mb-4"></div>
+  <div id="pendingStudentInfo" class="mb-4"></div>
+  <form id="pendingForm" class="grid grid-cols-3 gap-4 hidden">
+    <input id="pendingStudentId" type="hidden">
+    <input id="pendingSheetName" type="hidden">
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Hình thức tập<span class="text-red-600 ml-1">*</span></label>
+      <select id="pendingTrainingType" onchange="togglePendingPTFields(); updatePendingPackageOptions()" class="w-full p-2 border rounded text-sm">
+        <option value="NonPT">Tự tập (NonPT)</option>
+        <option value="PT1:1">Huấn luyện viên 1:1 (PT1:1)</option>
+        <option value="PT2:1">Huấn luyện viên 2:1 (PT2:1)</option>
+        <option value="PT3:1">Huấn luyện viên 3:1 (PT3:1)</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Gói đăng ký<span class="text-red-600 ml-1">*</span></label>
+      <select id="pendingPackageCode" onchange="updatePendingTotalPrice()" class="w-full p-2 border rounded text-sm"></select>
+      <div id="pendingPromoInfo" class="mt-1 text-xs" style="display: none;"></div>
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Số buổi</label>
+      <input id="pendingSessions" type="text" class="w-full p-2 border rounded text-sm" readonly>
+    </div>
+    <div id="pendingPtFields" class="col-span-3 grid grid-cols-3 gap-4 hidden">
+      <div>
+        <label class="block text-sm font-medium text-gray-700">Mã PT<span class="text-red-600 ml-1">*</span></label>
+        <select id="pendingPtCode" class="w-full p-2 border rounded text-sm"></select>
+      </div>
+    </div>
+    <div id="pendingPtGroupField" class="col-span-3 grid grid-cols-1 gap-2 hidden">
+      <div>
+        <label class="block text-sm font-medium text-gray-700">Mã nhóm PT (PT2:1/PT3:1)</label>
+        <div class="flex gap-2">
+          <input id="pendingPtGroupId" type="text" class="w-full p-2 border rounded text-sm" placeholder="Tạo mới hoặc copy mã nhóm hiện tại">
+          <button type="button" class="px-2 py-1 border rounded text-xs" onclick="copyText('pendingPtGroupId')">Copy</button>
+          <button type="button" class="px-2 py-1 bg-blue-600 text-white rounded text-xs" onclick="generatePTGroupIdPending()">Tạo mã nhóm</button>
+        </div>
+      </div>
+    </div>
+    <div id="pendingMonthCardFields" class="col-span-2 grid grid-cols-3 gap-2 mt-2 hidden">
+      <div class="flex items-center gap-2">
+        <input id="pendingIssueMonthCard" type="checkbox">
+        <label class="text-sm">Phát hành thẻ tháng</label>
+      </div>
+      <div id="pendingMonthCardTypeContainer">
+        <label class="block text-sm font-medium text-gray-700">Hình thức thẻ</label>
+        <select id="pendingMonthCardType" class="w-full p-2 border rounded text-sm">
+          <option value="NonPT">Tự tập</option>
+          <option value="PT">Kèm PT</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-gray-700">Đối tượng thẻ tháng</label>
+        <select id="pendingMonthCardSegment" class="w-full p-2 border rounded text-sm">
+          <option value="chungCu">Khách trong chung cư</option>
+          <option value="ngoaiChungCu">Khách ngoài chung cư</option>
+        </select>
+      </div>
+      <div id="pendingMonthCardHint" class="col-span-3 text-xs text-blue-700 hidden"></div>
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Ngày kích hoạt dự kiến</label>
+      <input id="pendingActivationDate" type="date" class="w-full p-2 border rounded text-sm">
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Người giới thiệu/Tư vấn (Nếu có)</label>
+      <input id="pendingReferrer" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập tên người giới thiệu/Tư vấn">
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Trạng thái thanh toán</label>
+      <select id="pendingPaymentStatus" class="w-full p-2 border rounded text-sm">
+        <option value="Đã thanh toán">Đã thanh toán</option>
+        <option value="Thanh toán một phần">Thanh toán một phần</option>
+        <option value="Chưa thanh toán">Chưa thanh toán</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium text-gray-700">Hình thức thanh toán</label>
+      <select id="pendingPaymentMethod" class="w-full p-2 border rounded text-sm">
+        <option value="">-- Chọn --</option>
+        <option value="Tiền mặt">Tiền mặt</option>
+        <option value="Chuyển khoản">Chuyển khoản</option>
+        <option value="Tiền mặt + Chuyển khoản">Tiền mặt + Chuyển khoản</option>
+      </select>
+    </div>
+    <div id="pendingPaymentSplit" class="hidden col-span-3 bg-white p-3 rounded border border-gray-200">
+      <label class="block text-sm font-medium text-gray-700 mb-2">Chi tiết thanh toán</label>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs text-gray-600">Tiền mặt (VNĐ)</label>
+          <input id="pendingCashPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-600">Chuyển khoản (VNĐ)</label>
+          <input id="pendingTransferPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+        </div>
+      </div>
+      <div id="pendingDebtHint" class="mt-2 text-xs text-gray-600"></div>
+    </div>
+    <div class="col-span-3 grid grid-cols-3 gap-4">
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-2">Giảm giá ngoài chương trình KM (nếu có)</label>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="flex items-center space-x-1">
+            <input type="radio" id="pendingDiscountTypeAmount" name="pendingDiscountType" value="amount" class="text-blue-600">
+            <label for="pendingDiscountTypeAmount" class="text-xs text-gray-700">VNĐ:</label>
+            <input id="pendingDiscountAmount" type="text" class="w-full p-1 border rounded text-xs" placeholder="Số tiền" min="0" disabled oninput="handleMoneyInput(this)">
+          </div>
+          <div class="flex items-center space-x-1">
+            <input type="radio" id="pendingDiscountTypePercent" name="pendingDiscountType" value="percent" class="text-blue-600">
+            <label for="pendingDiscountTypePercent" class="text-xs text-gray-700">%:</label>
+            <input id="pendingDiscountPercent" type="number" class="w-full p-1 border rounded text-xs" placeholder="%" min="0" max="100" disabled>
+          </div>
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-1">Tổng tiền thanh toán</label>
+        <input id="pendingTotalPrice" type="text" class="w-full p-3 border-2 border-green-500 rounded text-lg font-bold text-green-700 text-right bg-white shadow-inner" readonly value="0 VNĐ">
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-gray-700">Ghi chú</label>
+        <textarea id="pendingNotes" rows="3" class="form-control w-full p-2 border rounded text-sm" placeholder="(Tùy chọn)"></textarea>
+      </div>
+    </div>
+    <div class="col-span-3 flex items-end justify-end mt-2">
+        <button type="button" id="pendingSubmitButton" onclick="submitPendingForm()" class="px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700">✅ Đăng ký gói chờ kích hoạt</button>
+    </div>
+  </form>
+  <div id="pendingPackagesList" class="mt-6 hidden">
+    <div class="flex items-center justify-between mb-2">
+      <h3 class="text-lg font-semibold">Gói chờ kích hoạt của học viên</h3>
+      <button type="button" onclick="loadPendingPackages(document.getElementById('pendingStudentId').value)" class="px-3 py-1 bg-blue-500 text-white rounded hover:bg-blue-600 text-sm">🔄 Tải lại</button>
+    </div>
+    <div id="pendingPackagesTable"></div>
+  </div>
+</div>

@@ -1,0 +1,253 @@
+<script>
+function updatePackageOptions() {
+  const type = document.getElementById('trainingType')?.value || 'NonPT';
+  const select = document.getElementById('packageCode');
+  if (!select) return;
+  const currentValue = select.value;
+  select.innerHTML = '';
+  select.add(new Option('Chọn gói', ''));
+  
+  const pkgList = Array.isArray(packages) ? packages : [];
+  let filteredPackages;
+  if (type === 'NonPT') {
+    filteredPackages = pkgList.filter(p => p.type === 'Gym_NonPT');
+  } else {
+    filteredPackages = pkgList.filter(p => p.type === 'Gym_PT' && String(p.code || '').startsWith(type + ':'));
+  }
+  filteredPackages.forEach(p => {
+    if (p && p.code) {
+      const opt = new Option(`${p.code} - ${p.sessions} buổi - ${formatMoney(p.price, true)}`, p.code);
+      opt.dataset.sessions = p.sessions;
+      opt.dataset.price = p.price;
+      select.add(opt);
+    }
+  });
+  if (currentValue && [...select.options].some(o => o.value === currentValue)) select.value = currentValue; else select.value = '';
+  const regMonthEl = document.getElementById('registerMonthCardFields');
+  const regTypeContainer = document.getElementById('registerMonthCardTypeContainer');
+  if (regMonthEl) regMonthEl.style.display = (type.startsWith('PT')) ? 'grid' : 'none';
+  updateTotalPrice();
+}
+
+function updateTotalPrice() {
+  const select = document.getElementById('packageCode');
+  if (!select) return;
+  const originalPrice = Number(select.selectedOptions[0]?.dataset.price || 0);
+  const packageCode = select.value;
+  const el = document.getElementById('totalPrice');
+  
+  if (!packageCode) {
+    if (el) el.value = '0 VNĐ';
+    return;
+  }
+
+  const type = document.getElementById('trainingType')?.value || 'NonPT';
+  const details = getClientPromotionDetails(packageCode, originalPrice, type);
+  
+  if (details.isEligible) {
+    const promoInfo = document.getElementById('registerPromoInfo');
+    if (promoInfo) {
+      promoInfo.innerHTML = `
+        <div class="bg-green-50 border border-green-200 rounded p-2 mt-2">
+          <div class="flex items-center">
+            <span class="text-red-600 font-bold mr-2">🎉 Khuyến mãi:</span>
+            <span>${details.message}</span>
+          </div>
+        </div>
+      `;
+      promoInfo.style.display = 'block';
+    }
+    setTotalWithMonthCard(details.finalPrice, 'register');
+  } else {
+    const promoInfo = document.getElementById('registerPromoInfo');
+    if (promoInfo) promoInfo.style.display = 'none';
+    setTotalWithMonthCard(originalPrice, 'register');
+  }
+}
+
+function togglePTFields() {
+  const trainingType = document.getElementById('trainingType')?.value;
+  const showPT = trainingType && trainingType.startsWith('PT');
+  
+  const showGroupSize = trainingType === 'NonPT' && 
+                       typeof currentPromotion !== 'undefined' && 
+                       currentPromotion && 
+                       currentPromotion.isActive && 
+                       isPromotionStillValid();
+  
+  const ptEl = document.getElementById('ptRow');
+  if (ptEl) ptEl.style.display = showPT ? 'grid' : 'none';
+  
+  const groupEl = document.getElementById('groupSizeField');
+  if (groupEl) groupEl.style.display = showGroupSize ? 'block' : 'none';
+  
+  const ptGroupEl = document.getElementById('ptGroupField');
+  const ptGroupInput = document.getElementById('ptGroupId');
+  if (ptGroupEl) ptGroupEl.style.display = (trainingType === 'PT2:1' || trainingType === 'PT3:1') ? 'block' : 'none';
+  if (ptGroupInput && trainingType !== 'PT2:1' && trainingType !== 'PT3:1') {
+    ptGroupInput.value = '';
+    ptGroupInput.readOnly = false;
+  }
+  const regMonthEl = document.getElementById('registerMonthCardFields');
+  const regTypeContainer = document.getElementById('registerMonthCardTypeContainer');
+  if (regMonthEl) regMonthEl.style.display = showPT ? 'none' : 'grid';
+  if (regTypeContainer) regTypeContainer.style.display = 'none';
+  
+  if (!showGroupSize) {
+    const groupSizeSelect = document.getElementById('groupSize');
+    if (groupSizeSelect) groupSizeSelect.value = '1';
+  }
+  
+  updatePackageOptions();
+}
+
+function generatePTGroupIdRegister() {
+  const packageCode = document.getElementById('packageCode')?.value || '';
+  const trainingType = document.getElementById('trainingType')?.value || '';
+  const input = document.getElementById('ptGroupId');
+  
+  if (input) {
+    if (trainingType !== 'PT2:1' && trainingType !== 'PT3:1') {
+      return;
+    }
+    
+    if (!packageCode) {
+       // User needs to select a package first
+       return;
+    }
+
+    const today = new Date();
+    const dd = String(today.getDate()).padStart(2, '0');
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const yyyy = today.getFullYear();
+    const dateStr = `${dd}${mm}${yyyy}`;
+    const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(-4);
+    
+    input.value = `${packageCode}_${dateStr}_${rand}`;
+    input.readOnly = false;
+  }
+}
+
+function validateRegistrationForm() {
+  const errors = [];
+  
+  const fullName = document.getElementById('fullName')?.value?.trim();
+  if (!fullName) errors.push('Họ tên');
+  
+  const phone = document.getElementById('phone')?.value?.trim();
+  if (!phone) {
+    errors.push('Số điện thoại');
+  } else if (!validatePhone(phone)) {
+    errors.push('Số điện thoại không hợp lệ');
+  }
+  
+  const dob = document.getElementById('dob')?.value;
+  if (!dob) errors.push('Ngày sinh');
+  
+  const packageCode = document.getElementById('packageCode')?.value;
+  if (!packageCode) errors.push('Gói đăng ký');
+  
+  const startDate = document.getElementById('startDate')?.value;
+  if (!startDate) errors.push('Ngày bắt đầu');
+  
+  const trainingType = document.getElementById('trainingType')?.value;
+  if (trainingType && trainingType.startsWith('PT')) {
+    const ptCode = document.getElementById('ptCode')?.value;
+    if (!ptCode) errors.push('Mã PT');
+  }
+  
+  return errors;
+}
+
+function submitRegistrationForm() {
+  const form = document.getElementById('registerForm');
+  const notification = document.getElementById('registerNotification');
+  
+  const errors = validateRegistrationForm();
+  if (errors.length > 0) {
+    showError('registerNotification', `Vui lòng điền đầy đủ: ${errors.join(', ')}`);
+    return;
+  }
+  
+  setButtonLoading('registerButton', true, 'Đang xử lý đăng ký...');
+  showLoading('registerNotification', 'Đang xử lý đăng ký...');
+  
+  const trainingType = document.getElementById('trainingType')?.value || 'NonPT';
+  const paymentStatus = document.getElementById('paymentStatus')?.value || 'Đã thanh toán';
+  const paymentMethod = paymentStatus === 'Chưa thanh toán'
+    ? ''
+    : (document.getElementById('paymentMethod')?.value || 'Tiền mặt');
+  const formData = {
+    trainingType: trainingType,
+    fullName: document.getElementById('fullName').value,
+    dob: document.getElementById('dob').value,
+    phone: document.getElementById('phone').value,
+    address: document.getElementById('address').value,
+    packageCode: document.getElementById('packageCode').value,
+    sessions: document.getElementById('packageCode').selectedOptions[0]?.dataset.sessions || 0,
+    price: document.getElementById('packageCode').selectedOptions[0]?.dataset.price || 0,
+    ptCode: document.getElementById('ptCode')?.value || '',
+    ptGroupId: document.getElementById('ptGroupId')?.value || '',
+    monthCardSegment: document.getElementById('registerMonthCardSegment')?.value || 'chungCu',
+    groupSize: parseInt(document.getElementById('groupSize')?.value || '1'),
+    startDate: document.getElementById('startDate').value,
+    paymentStatus: paymentStatus,
+    paymentMethod: paymentMethod,
+    cashPaid: parseMoney(document.getElementById('registerCashPaid')?.value || '0'),
+    transferPaid: parseMoney(document.getElementById('registerTransferPaid')?.value || '0'),
+    staff: (typeof getStaffName === 'function') ? getStaffName() : 'Lễ tân',
+    notes: document.getElementById('notes')?.value || '',
+    referrer: document.getElementById('referrer')?.value || '',
+    discountAmount: parseMoney(document.getElementById('discountAmount')?.value || '0'),
+    discountPercent: parseFloat(document.getElementById('discountPercent')?.value || '0')
+  };
+
+  google.script.run
+    .withSuccessHandler(result => {
+      setButtonLoading('registerButton', false);
+      
+      if (result.status === 'success') {
+        let notificationContent = `
+          <div class="space-y-1 text-sm">
+            <div><strong>Mã HV:</strong> ${result.studentId}</div>
+            <div><strong>Họ tên:</strong> ${result.fullName}</div>
+            <div><strong>SĐT:</strong> ${formatPhoneNumber(result.phone)}</div>
+            <div><strong>Gói:</strong> ${result.packageCode}</div>
+            <div><strong>Thời gian:</strong> ${result.startDate} → ${result.endDate}</div>
+            <div><strong>Giá gói:</strong> ${formatMoney(result.price, true)}${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+        if (result.monthCardPrice && Number(result.monthCardPrice) > 0) {
+          notificationContent += `<div><strong>Thẻ tháng:</strong> ${formatMoney(result.monthCardPrice, true)} (26 buổi)${result.discountPercent > 0 ? ` (đã giảm ${result.discountPercent}%)` : ''}</div>`;
+          notificationContent += `<div class="text-blue-700"><strong>Tổng thanh toán:</strong> ${formatMoney(result.totalPrice, true)}</div>`;
+        }
+        if (result.ptCode && result.ptName) {
+          notificationContent += `<div><strong>HLV:</strong> ${result.ptName} (${result.ptCode})</div>`;
+        }
+        if (result.promotion && result.promotion.applied) {
+          notificationContent += `<div class="text-green-600"><strong>🎉 Khuyến mãi:</strong> ${result.promotion.description}. Cụ thể:</div>`;
+          if (result.promotion.bonusSessions > 0) {
+            notificationContent += `<div class="text-blue-600"><strong>✨ Tặng thêm:</strong> ${result.promotion.bonusSessions} buổi tập</div>`;
+          }
+          if (result.promotion.saunaBonus > 0) {
+            notificationContent += `<div class="text-blue-600"><strong>✨ Tặng thêm:</strong> ${result.promotion.saunaBonus} buổi xông hơi/VLTL</div>`;
+          }
+        }
+        notificationContent += `</div>`;
+        showSuccess('registerNotification', notificationContent);
+        form.reset();
+        const trainingTypeSel = document.getElementById('trainingType'); if (trainingTypeSel) trainingTypeSel.value = 'NonPT';
+        const registerMonthCardChk = document.getElementById('registerIssueMonthCard'); if (registerMonthCardChk) registerMonthCardChk.checked = false;
+        const ptCodeSel = document.getElementById('ptCode'); if (ptCodeSel) ptCodeSel.value = '';
+        const ptGroupIdEl = document.getElementById('ptGroupId'); if (ptGroupIdEl) ptGroupIdEl.value = '';
+        updatePackageOptions();
+        togglePTFields();
+      } else {
+        showError('registerNotification', 'Có lỗi xảy ra trong quá trình đăng ký.');
+      }
+    })
+    .withFailureHandler(error => {
+      setButtonLoading('registerButton', false);
+      showError('registerNotification', error.message || error);
+    })
+    .registerStudent(formData);
+}
+</script>

@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hệ thống quản lý ALY GYM CENTER</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+  <style>
+    body {
+      background-color: #f8f9fa;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      padding: 10px 20px;
+      background-color: white;
+      border-bottom: 1px solid #ddd;
+    }
+    header img {
+      height: 50px;
+      margin-right: 15px;
+    }
+    .version-footer {
+      text-align: center;
+      font-size: 0.9rem;
+      color: #666;
+      padding: 15px 0;
+      border-top: 1px solid #ddd;
+      margin-top: 30px;
+    }
+  </style>
+  <script>
+    var packages = [], ptList = [], qrScanner = null, pendingPackages = [], currentPromotion = null;
+    window.__allStudentsCache = []; // Biến toàn cục lưu danh sách học viên cho gợi ý
+    
+    // Gợi ý cho Google Apps Script parser cấp quyền camera
+    // (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+  </script>
+  <?!= include('scripts/money'); ?>
+  <?!= include('scripts/utils'); ?>
+  
+  <?!= include('scripts/register'); ?>
+  <?!= include('scripts/renew'); ?>
+  <?!= include('scripts/checkin'); ?>
+  <?!= include('scripts/revenue'); ?>
+  <?!= include('scripts/init'); ?>
+  <?!= include('scripts/scanner'); ?>
+</head>
+<body class="bg-gray-100">
+  <div class="container mx-auto p-4 space-y-2">
+    <?!= include('partials/header'); ?>
+
+    <?!= include('tabs/register'); ?>
+
+    <!-- Check-in tab -->
+    <div id="checkInTab" class="tab-content bg-white rounded-lg shadow-lg p-4 space-y-4">
+      <h2 class="text-xl font-bold">📋 Điểm danh học viên</h2>
+      <div class="bg-blue-50 border border-blue-200 p-4 rounded-lg shadow flex flex-col items-center space-y-3">
+        <h3 class="text-lg font-semibold text-blue-900 flex items-center gap-2">🔁 Điểm danh tự động</h3>
+        <div id="reader" class="w-full max-w-md mx-auto" style="height: auto;"></div>
+        <div id="result" class="text-gray-700">📷 Chưa quét mã</div>
+        <div class="flex space-x-4">
+          <button onclick="startQRScan()" class="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg flex items-center gap-2"><span>📷</span> Quét QR</button>
+          <button onclick="stopQRScan()" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg flex items-center gap-2"><span>⛔</span> Dừng quét</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-4 items-start">
+        <div class="bg-red-50 border border-red-200 p-4 rounded-lg shadow relative">
+          <h3 class="text-md font-semibold text-red-700 mb-2">📝 Hoặc nhập thủ công:</h3>
+          <form id="checkInForm" class="space-y-3" onsubmit="return false;">
+            <div class="relative">
+              <input type="text" id="manualInput" class="w-full p-2 border rounded-lg" placeholder="Nhập mã HV, SĐT, hoặc tên" oninput="handleManualInputSearch(this)">
+              <div id="manualInputSuggestions" class="absolute z-50 left-0 right-0 bg-white border border-gray-300 rounded-lg shadow-xl mt-1 hidden max-h-60 overflow-y-auto"></div>
+            </div>
+            <select id="checkinTrainingType" class="w-full border p-2 rounded-lg">
+          <option value="">-- Chọn hình thức tập --</option>
+          <option value="NonPT">Tự tập (NonPT)</option>
+          <option value="PT">Tập có HLV (PT)</option>
+          <option value="OutOfHours">Tự tập ngoài giờ (Thẻ tháng)</option>
+        </select>
+            <div id="ptSingleSessionBox" class="hidden bg-yellow-50 border border-yellow-200 rounded p-2">
+              <label class="flex items-center gap-2 text-sm text-yellow-800">
+                <input type="checkbox" id="ptPayPerSession">
+                Thanh toán buổi lẻ cho buổi PT hôm nay
+              </label>
+              <div id="ptPayPerSessionHint" class="mt-1 text-xs text-gray-600"></div>
+              <div id="ptSinglePriceBox" class="mt-2 space-y-2 hidden">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-xs text-gray-600">Giá buổi lẻ (VNĐ)</label>
+                    <input id="ptSinglePrice" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập số tiền" oninput="handleMoneyInput(this)">
+                  </div>
+                  <div>
+                    <label class="block text-xs text-gray-600">Trạng thái thanh toán</label>
+                    <select id="ptSinglePaymentStatus" class="w-full p-2 border rounded text-sm">
+                      <option value="Đã thanh toán">Đã thanh toán</option>
+                      <option value="Thanh toán một phần">Thanh toán một phần</option>
+                      <option value="Chưa thanh toán">Chưa thanh toán</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-xs text-gray-600">Hình thức thanh toán</label>
+                    <select id="ptSinglePaymentMethod" class="w-full p-2 border rounded text-sm">
+                      <option value="">-- Chọn --</option>
+                      <option value="Tiền mặt">Tiền mặt</option>
+                      <option value="Chuyển khoản">Chuyển khoản</option>
+                      <option value="Tiền mặt + Chuyển khoản">Tiền mặt + Chuyển khoản</option>
+                    </select>
+                  </div>
+                  <div id="ptSingleDebtHint" class="text-xs text-gray-600 flex items-end"></div>
+                </div>
+                <div id="ptSinglePaymentSplit" class="hidden bg-white p-2 rounded border border-yellow-200">
+                  <label class="block text-xs font-medium text-gray-700 mb-2">Chi tiết thanh toán</label>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[10px] text-gray-600">Tiền mặt (VNĐ)</label>
+                      <input id="ptSingleCashPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+                    </div>
+                    <div>
+                      <label class="block text-[10px] text-gray-600">Chuyển khoản (VNĐ)</label>
+                      <input id="ptSingleTransferPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" id="checkInButton" onclick="handleManualCheckIn()" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded-lg flex items-center justify-center gap-2">✅ Điểm danh thủ công</button>
+          </form>
+        </div>
+        <div class="col-span-2 bg-green-50 border border-green-200 p-4 rounded-lg shadow">
+          <h3 class="text-md font-semibold text-green-800 mb-2">📊 Kết quả:</h3>
+          <div id="checkInNotification" class="text-base text-gray-800 space-y-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Renew tab -->
+    <div id="renewTab" class="tab-content bg-white p-6 rounded-lg shadow-lg" style="display: none;">
+      <h2 class="text-xl font-bold mb-4 text-gray-800 border-b pb-2">Gia hạn gói tập</h2>
+      
+      <!-- Search Section -->
+      <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 mb-4 flex gap-4 items-end">
+        <div class="flex-grow">
+          <label class="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm học viên</label>
+          <input id="searchStudentId" type="text" class="w-full p-2 border rounded text-sm focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Nhập mã học viên, tên hoặc SĐT">
+        </div>
+        <div class="w-1/4">
+          <label class="block text-xs font-medium text-gray-500 mb-1">Hình thức tập</label>
+          <select id="renewSearchTrainingType" class="w-full p-2 border rounded text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            <option value="">-- Chọn --</option>
+            <option value="NonPT">Tự tập (NonPT)</option>
+            <option value="PT">Tập với HLV (PT)</option>
+          </select>
+        </div>
+        <button type="button" id="renewSearchButton" onclick="searchStudentForRenew()" class="px-6 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 font-medium transition-colors shadow-sm">
+          🔍 Tìm kiếm
+        </button>
+      </div>
+
+      <!-- Student Info Placeholder -->
+      <div id="renewStudentInfo" class="mb-4"></div>
+
+      <!-- Main Renew Form -->
+      <form id="renewForm" class="hidden" onsubmit="return false;">
+        <input type="hidden" id="studentId">
+        <input type="hidden" id="sheetName">
+        <input type="hidden" id="currentPackageCode">
+
+        <div class="grid grid-cols-12 gap-6">
+          
+          <!-- Left Column: Configuration -->
+          <div class="col-span-12 md:col-span-4 space-y-4">
+            <div class="bg-blue-50 p-4 rounded-lg border border-blue-100 h-full">
+              <h3 class="font-semibold text-blue-800 mb-3 border-b border-blue-200 pb-1">1. Cấu hình gói</h3>
+              
+              <div class="space-y-3">
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Chế độ xử lý</label>
+                  <div class="flex flex-col gap-2">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                      <input type="radio" name="renewMode" id="renewModeRenew" value="renewNow" checked class="text-blue-600"> 
+                      <span class="text-sm">Gia hạn ngay</span>
+                    </label>
+                    <label id="renewModePendingContainer" class="flex items-center gap-2 cursor-pointer">
+                      <input type="radio" name="renewMode" id="renewModePending" value="pendingLater" class="text-blue-600"> 
+                      <span class="text-sm">Đăng ký chờ kích hoạt</span>
+                    </label>
+                  </div>
+                  <div id="renewModeHint" class="hidden mt-1 text-[10px] text-blue-700"></div>
+                </div>
+
+                <div class="flex items-center gap-2 bg-white p-2 rounded border">
+                  <input id="renewSwitchPackageToggle" type="checkbox" onchange="toggleRenewPTFields()" class="rounded text-blue-600">
+                  <label for="renewSwitchPackageToggle" class="text-sm font-medium cursor-pointer select-none">Đổi gói/ Hình thức tập</label>
+                </div>
+
+                <div id="renewTrainingTypeContainer">
+                   <label class="block text-xs font-medium text-gray-700 mb-1">Hình thức tập</label>
+                   <select id="renewTrainingType" onchange="toggleRenewPTFields()" class="w-full p-2 border rounded text-sm bg-white" disabled>
+                      <option value="NonPT">Tự tập (NonPT)</option>
+                      <option value="PT1:1">Huấn luyện viên 1:1</option>
+                      <option value="PT2:1">Huấn luyện viên 2:1</option>
+                      <option value="PT3:1">Huấn luyện viên 3:1</option>
+                   </select>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-medium text-gray-700 mb-1">Gói tập <span id="renewCurrentPkgBadge" class="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-green-100 text-green-700 hidden">Giữ gói cũ</span></label>
+                  <select id="renewPackageCode" onchange="updateRenewPackageOptions()" class="w-full p-2 border rounded text-sm bg-white" required></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Middle Column: Details & Time -->
+          <div class="col-span-12 md:col-span-4 space-y-4">
+            <div class="bg-purple-50 p-4 rounded-lg border border-purple-100 h-full">
+               <h3 class="font-semibold text-purple-800 mb-3 border-b border-purple-200 pb-1">2. Chi tiết & Thời gian</h3>
+               
+               <div class="space-y-3">
+                 <div class="grid grid-cols-2 gap-2">
+                    <div>
+                       <label class="block text-xs font-medium text-gray-700 mb-1">Số buổi</label>
+                       <input id="sessions" type="number" class="w-full p-2 border rounded text-sm bg-gray-100" readonly>
+                    </div>
+                    <div id="renewStartDateContainer">
+                       <label class="block text-xs font-medium text-gray-700 mb-1">Ngày bắt đầu<span class="text-red-500">*</span></label>
+                       <input id="renewStartDate" type="date" class="w-full p-2 border rounded text-sm" required>
+                    </div>
+                 </div>
+
+                 <div id="renewExpectedActivationContainer" style="display: none;">
+                    <label class="block text-xs font-medium text-gray-700 mb-1">Ngày kích hoạt dự kiến <span id="hasPendingBadge" class="hidden ml-1 text-[10px] bg-yellow-500 text-white px-1 rounded">Có gói chờ</span></label>
+                    <input id="renewExpectedActivationDate" type="date" class="w-full p-2 border rounded text-sm">
+                 </div>
+
+                 <!-- PT Specific Fields -->
+                 <div id="renewPtFields" class="space-y-2 hidden border-t border-purple-200 pt-2">
+                    <div id="aptRenewStrategy" class="hidden bg-yellow-50 border border-yellow-200 p-2 rounded">
+                      <label class="block text-xs font-medium text-gray-700 mb-1">Cơ chế gia hạn APT</label>
+                      <div class="flex flex-col gap-1 text-sm">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="aptRenewStrategy" value="ptOnly" checked class="text-purple-600">
+                          <span>Chỉ gia hạn gói PT (không đụng thẻ tháng)</span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="aptRenewStrategy" value="monthOnly" class="text-purple-600">
+                          <span>Chỉ gia hạn thẻ tháng</span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                          <input type="radio" name="aptRenewStrategy" value="ptPlusMonthPending" class="text-purple-600">
+                          <span>Gia hạn PT + đăng ký chờ thẻ tháng khi thẻ hiện tại hết hạn</span>
+                        </label>
+                      </div>
+                      <div id="aptRenewStrategyHint" class="mt-1 text-[10px] text-gray-600"></div>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-medium text-gray-700 mb-1">Huấn luyện viên (PT)<span class="text-red-500">*</span></label>
+                      <select id="renewPtCode" class="w-full p-2 border rounded text-sm bg-white"></select>
+                    </div>
+                    
+                    <div id="renewPtGroupField" class="hidden">
+                       <label class="block text-xs font-medium text-gray-700 mb-1">Mã nhóm (PT2:1/3:1)</label>
+                       <div class="flex items-center gap-2">
+                          <input id="renewPtGroupId" type="text" class="w-full p-2 border rounded text-xs" placeholder="Mã nhóm">
+                          <button type="button" class="px-2 py-1 border rounded text-xs bg-white hover:bg-gray-100" onclick="copyText('renewPtGroupId')">Copy</button>
+                          <button type="button" class="px-2 py-1 border rounded text-xs bg-white hover:bg-gray-100" onclick="pasteText('renewPtGroupId')">Paste</button>
+                          <button type="button" class="px-2 py-1 bg-purple-600 text-white rounded text-xs hover:bg-purple-700" onclick="generatePTGroupIdRenew()">Tạo mã</button>
+                       </div>
+                    </div>
+
+                    <div id="renewMonthCardFields" class="hidden bg-white p-2 rounded border border-gray-200">
+                       <div class="flex items-center gap-2 mb-2">
+                          <input id="renewIssueMonthCard" type="checkbox" class="text-purple-600">
+                          <label for="renewIssueMonthCard" class="text-sm">Gia hạn thẻ tháng</label>
+                       </div>
+                       <div class="flex items-center gap-2 mb-2">
+                          <input id="renewMonthCardOnly" type="checkbox" onchange="toggleRenewPTFields()" class="text-purple-600">
+                          <label for="renewMonthCardOnly" class="text-sm">Chỉ gia hạn thẻ</label>
+                       </div>
+                       
+                       <div id="renewMonthCardTypeContainer" style="display:none"></div>
+                       
+                       <div>
+                          <label class="block text-xs font-medium text-gray-700 mb-1">Loại thẻ</label>
+                          <select id="renewMonthCardSegment" class="w-full p-1.5 border rounded text-xs">
+                             <option value="chungCu">Khách trong chung cư</option>
+                             <option value="ngoaiChungCu">Khách ngoài chung cư</option>
+                          </select>
+                       </div>
+                       <div id="renewMonthCardHint" class="text-[10px] text-blue-600 mt-1 hidden"></div>
+                    </div>
+                 </div>
+
+               </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Payment & Submit -->
+          <div class="col-span-12 md:col-span-4 space-y-4">
+            <div class="bg-green-50 p-4 rounded-lg border border-green-100 h-full flex flex-col">
+               <h3 class="font-semibold text-green-800 mb-3 border-b border-green-200 pb-1">3. Thanh toán</h3>
+               
+               <div class="space-y-3 flex-grow">
+                  <div>
+                     <label class="block text-xs font-medium text-gray-700 mb-1">Trạng thái thanh toán</label>
+                     <select id="renewPaymentStatus" class="w-full p-2 border rounded text-sm bg-white">
+                        <option value="Đã thanh toán">Đã thanh toán</option>
+                        <option value="Thanh toán một phần">Thanh toán một phần</option>
+                        <option value="Chưa thanh toán">Chưa thanh toán</option>
+                     </select>
+                  </div>
+                  <div>
+                     <label class="block text-xs font-medium text-gray-700 mb-1">Hình thức thanh toán</label>
+                     <select id="renewPaymentMethod" class="w-full p-2 border rounded text-sm bg-white">
+                        <option value="">-- Chọn --</option>
+                        <option value="Tiền mặt">Tiền mặt</option>
+                        <option value="Chuyển khoản">Chuyển khoản</option>
+                        <option value="Tiền mặt + Chuyển khoản">Tiền mặt + Chuyển khoản</option>
+                     </select>
+                  </div>
+                  <div id="renewPaymentSplit" class="hidden bg-white p-2 rounded border border-green-200">
+                     <label class="block text-xs font-medium text-gray-700 mb-2">Chi tiết thanh toán</label>
+                     <div class="grid grid-cols-2 gap-2">
+                        <div>
+                           <label class="block text-[10px] text-gray-600">Tiền mặt (VNĐ)</label>
+                           <input id="renewCashPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+                        </div>
+                        <div>
+                           <label class="block text-[10px] text-gray-600">Chuyển khoản (VNĐ)</label>
+                           <input id="renewTransferPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+                        </div>
+                     </div>
+                     <div id="renewDebtHint" class="mt-2 text-xs text-gray-600"></div>
+                  </div>
+
+                  <!-- Discount Section -->
+                  <div class="bg-white p-2 rounded border border-green-200">
+                     <label class="block text-xs font-medium text-gray-700 mb-1">Giảm giá thêm</label>
+                     <div class="grid grid-cols-2 gap-2">
+                        <div class="flex items-center gap-1">
+                           <input type="radio" id="renewDiscountTypeAmount" name="renewDiscountType" value="amount" class="text-green-600">
+                           <input id="renewDiscountAmount" type="text" class="w-full p-1 border rounded text-xs" placeholder="VNĐ" disabled oninput="handleMoneyInput(this)">
+                        </div>
+                        <div class="flex items-center gap-1">
+                           <input type="radio" id="renewDiscountTypePercent" name="renewDiscountType" value="percent" class="text-green-600">
+                           <input id="renewDiscountPercent" type="number" class="w-full p-1 border rounded text-xs" placeholder="%" disabled>
+                        </div>
+                     </div>
+                  </div>
+
+                  <div>
+                     <label class="block text-xs font-medium text-gray-700 mb-1">Tổng tiền thanh toán</label>
+                     <input id="renewTotalPrice" type="text" class="w-full p-3 border-2 border-green-500 rounded text-lg font-bold text-green-700 text-right bg-white shadow-inner" readonly value="0 VNĐ">
+                     <div id="renewPromoInfo" class="mt-2 text-xs" style="display: none;"></div>
+                  </div>
+
+                  <div>
+                     <label class="block text-xs font-medium text-gray-700 mb-1">Người giới thiệu</label>
+                     <input id="renewReferrer" type="text" class="w-full p-2 border rounded text-sm" placeholder="Tên người giới thiệu...">
+                  </div>
+
+                  <div>
+                     <label class="block text-xs font-medium text-gray-700 mb-1">Ghi chú</label>
+                     <textarea id="renewNotes" rows="2" class="w-full p-2 border rounded text-sm" placeholder="Ghi chú thêm..."></textarea>
+                  </div>
+               </div>
+
+               <div class="mt-4 pt-4 border-t border-green-200">
+                  <button id="submitBtn" type="button" onclick="confirmAndRenew()" class="w-full py-3 bg-gradient-to-r from-green-600 to-green-700 text-white rounded-lg hover:from-green-700 hover:to-green-800 font-bold shadow-md transform transition hover:-translate-y-0.5">
+                     ✅ XÁC NHẬN GIA HẠN
+                  </button>
+                  <button id="convertToNonPTBtn" type="button" onclick="convertToNonPT()" class="hidden w-full py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-lg hover:from-blue-700 hover:to-blue-800 font-bold shadow-md transform transition hover:-translate-y-0.5 mt-2">
+                     ↔️ CHUYỂN SANG TỰ TẬP
+                  </button>
+                  <button id="convertToPTBtn" type="button" onclick="convertToPT()" class="hidden w-full py-3 bg-gradient-to-r from-purple-600 to-purple-700 text-white rounded-lg hover:from-purple-700 hover:to-purple-800 font-bold shadow-md transform transition hover:-translate-y-0.5 mt-2">
+                     ↔️ CHUYỂN SANG TẬP VỚI HLV
+                  </button>
+               </div>
+            </div>
+         </div>
+
+        </div>
+      </form>
+      
+      <div id="notify" class="mt-4"></div>
+      <div id="renewNotification" class="mt-4"></div>
+    </div>
+  </div>
+
+  <?!= include('tabs/revenue'); ?>
+  
+  
+  <!-- Tab Cảnh báo học viên cần chăm sóc -->
+  <div id="alertTab" class="tab-content bg-white p-6 rounded-lg shadow-lg" style="display: none;">
+    <h2 class="text-xl font-bold mb-6 text-orange-600">⚠️ Cảnh báo học viên cần chăm sóc</h2>
+    
+    <div class="mb-4 flex justify-between items-center">
+      <p class="text-gray-600">Danh sách học viên không check-in quá 5 ngày</p>
+      <button onclick="loadInactiveStudents()" class="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors">
+        🔄 Kiểm tra lại
+      </button>
+    </div>
+    
+    <div id="alertContent" class="space-y-4">
+      <div class="text-center py-8 text-gray-500">
+        <div class="animate-spin inline-block w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full mb-2"></div>
+        <p>Đang kiểm tra học viên...</p>
+      </div>
+    </div>
+  </div>
+
+
+  <?!= include('partials/footer'); ?>
+  
+
+</body>
+</html>

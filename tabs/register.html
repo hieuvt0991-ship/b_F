@@ -1,0 +1,150 @@
+<!-- Register tab -->
+<div id="registerTab" class="tab-content bg-white p-6 rounded-lg shadow-lg" style="display: none;">
+  <h2 class="text-xl font-bold mb-6">Đăng ký học viên mới</h2>
+  <form id="registerForm" class="grid grid-cols-12 gap-6" onsubmit="return false;">
+    <div class="col-span-12 md:col-span-4 space-y-4">
+      <div class="bg-blue-50 p-4 rounded-lg border border-blue-100 h-full">
+        <h3 class="font-semibold text-blue-800 mb-3 border-b border-blue-200 pb-1">1. Thông tin học viên</h3>
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Họ tên<span class="text-red-600 ml-1">*</span></label>
+            <input id="fullName" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập Họ tên HV" required>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs font-medium text-gray-700 mb-1">Ngày sinh<span class="text-red-600 ml-1">*</span></label>
+              <input id="dob" type="date" class="w-full p-2 border rounded text-sm" required>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-gray-700 mb-1">Số điện thoại<span class="text-red-600 ml-1">*</span></label>
+              <input id="phone" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập SĐT" required>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Địa chỉ</label>
+            <input id="address" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập địa chỉ">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Người giới thiệu/Tư vấn</label>
+            <input id="referrer" type="text" class="w-full p-2 border rounded text-sm" placeholder="Nhập tên người giới thiệu">
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-span-12 md:col-span-4 space-y-4">
+      <div class="bg-purple-50 p-4 rounded-lg border border-purple-100 h-full">
+        <h3 class="font-semibold text-purple-800 mb-3 border-b border-purple-200 pb-1">2. Cấu hình gói</h3>
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Hình thức tập<span class="text-red-600 ml-1">*</span></label>
+            <select id="trainingType" onchange="togglePTFields()" class="w-full p-2 border rounded text-sm bg-white">
+              <option value="NonPT">Tự tập (NonPT)</option>
+              <option value="PT1:1">Huấn luyện viên 1:1 (PT1:1)</option>
+              <option value="PT2:1">Huấn luyện viên 2:1 (PT2:1)</option>
+              <option value="PT3:1">Huấn luyện viên 3:1 (PT3:1)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Gói đăng ký<span class="text-red-600 ml-1">*</span></label>
+            <select id="packageCode" onchange="updateTotalPrice()" class="w-full p-2 border rounded text-sm bg-white" required></select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Ngày bắt đầu<span class="text-red-600 ml-1">*</span></label>
+            <input id="startDate" type="date" class="w-full p-2 border rounded text-sm" required>
+          </div>
+          <div id="ptRow" style="display: none;" class="border-t border-purple-200 pt-2 space-y-2">
+            <div id="ptFields">
+              <label class="block text-xs font-medium text-gray-700 mb-1">Mã PT<span class="text-red-600 ml-1">*</span></label>
+              <select id="ptCode" class="w-full p-2 border rounded text-sm bg-white"></select>
+            </div>
+            <div id="ptGroupField" style="display: none;">
+              <label class="block text-xs font-medium text-gray-700 mb-1">Mã nhóm PT (PT2:1/PT3:1)</label>
+              <div class="flex items-center gap-2">
+                <input id="ptGroupId" type="text" class="w-full p-2 border rounded text-xs" placeholder="Mã nhóm">
+                <button type="button" class="px-2 py-1 border rounded text-xs bg-white hover:bg-gray-100" onclick="copyText('ptGroupId')">Copy</button>
+                <button type="button" class="px-2 py-1 border rounded text-xs bg-white hover:bg-gray-100" onclick="pasteText('ptGroupId')">Paste</button>
+                <button type="button" class="px-2 py-1 bg-purple-600 text-white rounded text-xs hover:bg-purple-700" onclick="generatePTGroupIdRegister()">Tạo mã</button>
+              </div>
+            </div>
+            <div id="registerMonthCardFields" style="display: none;">
+              <div class="bg-white p-2 rounded border border-gray-200">
+                <label class="block text-xs font-medium text-gray-700 mb-1">Đối tượng thẻ tháng</label>
+                <select id="registerMonthCardSegment" class="w-full p-1.5 border rounded text-xs" onchange="updateTotalPrice()">
+                  <option value="chungCu">Khách trong chung cư</option>
+                  <option value="ngoaiChungCu">Khách ngoài chung cư</option>
+                </select>
+                <p class="text-[10px] text-gray-500 mt-1 italic">*Đã bao gồm phí thẻ tháng trong tổng tiền</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-span-12 md:col-span-4 space-y-4">
+      <div class="bg-green-50 p-4 rounded-lg border border-green-100 h-full flex flex-col">
+        <h3 class="font-semibold text-green-800 mb-3 border-b border-green-200 pb-1">3. Thanh toán</h3>
+        <div class="space-y-3 flex-grow">
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Trạng thái thanh toán</label>
+            <select id="paymentStatus" class="w-full p-2 border rounded text-sm bg-white">
+              <option value="Đã thanh toán">Đã thanh toán</option>
+              <option value="Thanh toán một phần">Thanh toán một phần</option>
+              <option value="Chưa thanh toán">Chưa thanh toán</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Hình thức thanh toán</label>
+            <select id="paymentMethod" class="w-full p-2 border rounded text-sm bg-white">
+              <option value="">-- Chọn --</option>
+              <option value="Tiền mặt">Tiền mặt</option>
+              <option value="Chuyển khoản">Chuyển khoản</option>
+              <option value="Tiền mặt + Chuyển khoản">Tiền mặt + Chuyển khoản</option>
+            </select>
+          </div>
+          <div id="registerPaymentSplit" class="hidden bg-white p-2 rounded border border-green-200">
+            <label class="block text-xs font-medium text-gray-700 mb-2">Chi tiết thanh toán</label>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] text-gray-600">Tiền mặt (VNĐ)</label>
+                <input id="registerCashPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+              </div>
+              <div>
+                <label class="block text-[10px] text-gray-600">Chuyển khoản (VNĐ)</label>
+                <input id="registerTransferPaid" type="text" class="w-full p-2 border rounded text-sm" placeholder="0" oninput="handleMoneyInput(this)">
+              </div>
+            </div>
+            <div id="registerDebtHint" class="mt-2 text-xs text-gray-600"></div>
+          </div>
+          <div class="bg-white p-2 rounded border border-green-200">
+            <label class="block text-xs font-medium text-gray-700 mb-1">Giảm giá thêm</label>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex items-center gap-1">
+                <input type="radio" id="discountTypeAmount" name="discountType" value="amount" class="text-green-600">
+                <input id="discountAmount" type="text" class="w-full p-1 border rounded text-xs" placeholder="VNĐ" disabled oninput="handleMoneyInput(this)">
+              </div>
+              <div class="flex items-center gap-1">
+                <input type="radio" id="discountTypePercent" name="discountType" value="percent" class="text-green-600">
+                <input id="discountPercent" type="number" class="w-full p-1 border rounded text-xs" placeholder="%" disabled>
+              </div>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Tổng tiền thanh toán</label>
+            <input id="totalPrice" type="text" class="w-full p-3 border-2 border-green-500 rounded text-lg font-bold text-green-700 text-right bg-white shadow-inner" readonly value="0 VNĐ">
+            <div id="registerPromoInfo" class="mt-2 text-xs" style="display: none;"></div>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-700 mb-1">Ghi chú</label>
+            <textarea id="notes" class="w-full p-2 border rounded text-sm" rows="3" placeholder="(Tùy chọn)"></textarea>
+          </div>
+        </div>
+        <div class="mt-4 pt-4 border-t border-green-200">
+          <button id="registerButton" onclick="submitRegistrationForm()" class="w-full py-3 bg-gradient-to-r from-green-600 to-green-700 text-white rounded-lg hover:from-green-700 hover:to-green-800 font-bold shadow-md transform transition hover:-translate-y-0.5">
+            ✅ XÁC NHẬN ĐĂNG KÝ
+          </button>
+        </div>
+      </div>
+    </div>
+  </form>
+  <div id="registerNotification" class="mt-4"></div>
+</div>

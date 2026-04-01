@@ -1,0 +1,34 @@
+<script>
+function hideAllPromotionInfo() {
+  const promoInfoElements = ['registerPromoInfo','renewPromoInfo','pendingPromoInfo'];
+  promoInfoElements.forEach(id => {
+    const element = document.getElementById(id);
+    if (element) element.style.display = 'none';
+  });
+  updateTotalPrice();
+  updateRenewTotalPrice();
+  updatePendingTotalPrice();
+  togglePTFields();
+  toggleRenewPTFields();
+  togglePendingPTFields();
+}
+
+function isPromotionStillValid() {
+  if (!currentPromotion || !currentPromotion.endDate) return false;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  let endDate;
+  if (typeof currentPromotion.endDate === 'string') {
+    const parts = currentPromotion.endDate.split('/');
+    if (parts.length === 3) {
+      endDate = new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
+    } else {
+      endDate = new Date(currentPromotion.endDate);
+    }
+  } else {
+    endDate = new Date(currentPromotion.endDate);
+  }
+  endDate.setHours(23, 59, 59, 999);
+  return today <= endDate;
+}
+</script>

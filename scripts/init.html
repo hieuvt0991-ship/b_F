@@ -1,0 +1,289 @@
+<script>
+function loadData() {
+  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+    try {
+      packages = packages || [];
+      ptList = ptList || [];
+      updatePackageOptions();
+      updateRenewPackageOptions();
+      updatePTOptions();
+    } catch (e) {}
+    return;
+  }
+  google.script.run
+    .withSuccessHandler(({ allPackages, pt, students, promotion }) => {
+      packages = [
+        ...(Array.isArray(allPackages?.NonPT) ? allPackages.NonPT : []),
+        ...(Array.isArray(allPackages?.PT) ? allPackages.PT : [])
+      ];
+      ptList = pt;
+      window.__allStudentsCache = students || []; // Lưu danh sách học viên vào biến toàn cục
+      currentPromotion = promotion; // Lưu thông tin khuyến mãi
+      updatePackageOptions();
+      updateRenewPackageOptions();
+      updatePTOptions();
+    })
+    .withFailureHandler(err => console.error('Lỗi tải dữ liệu:', err))
+    .getInitialData();
+}
+
+/**
+ * Hiển thị/ẩn trạng thái loading cho một nút bấm
+ * @param {string} buttonId - ID của nút bấm
+ * @param {boolean} isLoading - Trạng thái loading
+ * @param {string} loadingText - Nội dung hiển thị khi loading
+ */
+function setButtonLoading(buttonId, isLoading, loadingText = 'Đang xử lý...') {
+  const btn = document.getElementById(buttonId);
+  if (!btn) return;
+  
+  if (isLoading) {
+    btn.disabled = true;
+    btn.dataset.originalText = btn.innerHTML;
+    btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-2"></i>${loadingText}`;
+    btn.classList.add('opacity-75', 'cursor-not-allowed');
+  } else {
+    btn.disabled = false;
+    btn.innerHTML = btn.dataset.originalText || btn.innerHTML;
+    btn.classList.remove('opacity-75', 'cursor-not-allowed');
+  }
+}
+
+function getStaffName() {
+  const el = document.getElementById('staffName');
+  const v = el ? String(el.value || '').trim() : '';
+  return v || 'Lễ tân';
+}
+
+function syncStaffToForms() {
+  const v = getStaffName();
+  const revStaff = document.getElementById('revStaff');
+  if (revStaff) {
+    const cur = String(revStaff.value || '').trim();
+    if (!cur || cur === 'Lễ tân') revStaff.value = v;
+  }
+  const revUpdateStaff = document.getElementById('revUpdateStaff');
+  if (revUpdateStaff) {
+    const cur2 = String(revUpdateStaff.value || '').trim();
+    if (!cur2 || cur2 === 'Lễ tân') revUpdateStaff.value = v;
+  }
+}
+
+function initStaffName() {
+  const el = document.getElementById('staffName');
+  if (!el) return;
+  try {
+    const stored = localStorage.getItem('aly_staff');
+    if (stored && !String(el.value || '').trim()) el.value = stored;
+  } catch (e) {}
+  const save = () => {
+    const v = String(el.value || '').trim();
+    try { localStorage.setItem('aly_staff', v); } catch (e) {}
+    syncStaffToForms();
+  };
+  el.addEventListener('change', save);
+  el.addEventListener('blur', save);
+  syncStaffToForms();
+}
+
+function parseVnd(text) {
+  return Number(String(text || '').replace(/[^0-9]/g, '')) || 0;
+}
+
+function setupPaymentBlock(cfg) {
+  const statusEl = document.getElementById(cfg.statusId);
+  const methodEl = document.getElementById(cfg.methodId);
+  if (!statusEl || !methodEl) return;
+
+  const splitEl = cfg.splitId ? document.getElementById(cfg.splitId) : null;
+  const cashEl = cfg.cashId ? document.getElementById(cfg.cashId) : null;
+  const transferEl = cfg.transferId ? document.getElementById(cfg.transferId) : null;
+  const hintEl = cfg.hintId ? document.getElementById(cfg.hintId) : null;
+
+  const getTotal = () => {
+    if (typeof cfg.getTotal === 'function') return cfg.getTotal();
+    return 0;
+  };
+
+  const clearSplit = () => {
+    if (cashEl) cashEl.value = '';
+    if (transferEl) transferEl.value = '';
+  };
+
+  const updateHint = () => {
+    const total = getTotal();
+    const paid = parseVnd(cashEl ? cashEl.value : 0) + parseVnd(transferEl ? transferEl.value : 0);
+    if (!hintEl) return;
+    const debt = total - paid;
+    if (statusEl.value === 'Chưa thanh toán') {
+      hintEl.textContent = total > 0 ? `Còn nợ: ${formatMoney(total, true)}` : '';
+      return;
+    }
+    if (paid <= 0) {
+      hintEl.textContent = '';
+      return;
+    }
+    if (debt > 0) hintEl.textContent = `Còn nợ: ${formatMoney(debt, true)}`;
+    else if (debt < 0) hintEl.textContent = `Dư: ${formatMoney(-debt, true)}`;
+    else hintEl.textContent = 'Đã đủ';
+  };
+
+  const applyState = () => {
+    const status = statusEl.value;
+    if (status === 'Chưa thanh toán') {
+      methodEl.value = '';
+      methodEl.disabled = true;
+      if (splitEl) splitEl.classList.add('hidden');
+      clearSplit();
+      updateHint();
+      return;
+    }
+    methodEl.disabled = false;
+    if (!methodEl.value) methodEl.value = 'Tiền mặt';
+    if (splitEl) {
+      splitEl.classList.toggle('hidden', methodEl.value !== 'Tiền mặt + Chuyển khoản');
+      if (methodEl.value !== 'Tiền mặt + Chuyển khoản') clearSplit();
+    }
+    updateHint();
+  };
+
+  statusEl.addEventListener('change', applyState);
+  methodEl.addEventListener('change', applyState);
+  if (cashEl) cashEl.addEventListener('input', updateHint);
+  if (transferEl) transferEl.addEventListener('input', updateHint);
+
+  applyState();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initStaffName();
+  loadData();
+  setActiveTab('checkIn');
+  setupTabNavigation();
+  setupDiscountRadioButtons();
+  setupPriceUpdateHandlers();
+  setupPaymentBlock({
+    statusId: 'paymentStatus',
+    methodId: 'paymentMethod',
+    splitId: 'registerPaymentSplit',
+    cashId: 'registerCashPaid',
+    transferId: 'registerTransferPaid',
+    hintId: 'registerDebtHint',
+    getTotal: () => parseVnd(document.getElementById('totalPrice')?.value)
+  });
+  setupPaymentBlock({
+    statusId: 'renewPaymentStatus',
+    methodId: 'renewPaymentMethod',
+    splitId: 'renewPaymentSplit',
+    cashId: 'renewCashPaid',
+    transferId: 'renewTransferPaid',
+    hintId: 'renewDebtHint',
+    getTotal: () => parseVnd(document.getElementById('renewTotalPrice')?.value)
+  });
+  setupPaymentBlock({
+    statusId: 'pendingPaymentStatus',
+    methodId: 'pendingPaymentMethod',
+    splitId: 'pendingPaymentSplit',
+    cashId: 'pendingCashPaid',
+    transferId: 'pendingTransferPaid',
+    hintId: 'pendingDebtHint',
+    getTotal: () => parseVnd(document.getElementById('pendingTotalPrice')?.value)
+  });
+  setupPaymentBlock({
+    statusId: 'revPaymentStatus',
+    methodId: 'revPaymentMethod',
+    splitId: 'revPaymentSplit',
+    cashId: 'revCashPaid',
+    transferId: 'revTransferPaid',
+    hintId: 'revDebtHint',
+    getTotal: () => parseVnd(document.getElementById('revQuantity')?.value) * parseVnd(document.getElementById('revPrice')?.value)
+  });
+  setupPaymentBlock({
+    statusId: 'revUpdatePaymentStatus',
+    methodId: 'revUpdatePaymentMethod',
+    splitId: 'revUpdateSplit',
+    cashId: 'revUpdateCashPaid',
+    transferId: 'revUpdateTransferPaid',
+    hintId: 'revUpdateDebtHint',
+    getTotal: () => 0
+  });
+  setupPaymentBlock({
+    statusId: 'ptSinglePaymentStatus',
+    methodId: 'ptSinglePaymentMethod',
+    splitId: 'ptSinglePaymentSplit',
+    cashId: 'ptSingleCashPaid',
+    transferId: 'ptSingleTransferPaid',
+    hintId: 'ptSingleDebtHint',
+    getTotal: () => parseVnd(document.getElementById('ptSinglePrice')?.value)
+  });
+  const sel = document.getElementById('checkinTrainingType');
+  const box = document.getElementById('ptSingleSessionBox');
+  const priceBox = document.getElementById('ptSinglePriceBox');
+  const chk = document.getElementById('ptPayPerSession');
+  const manualInput = document.getElementById('manualInput');
+  if (sel && box) {
+    const toggle = () => {
+      const v = sel.value || '';
+      box.classList.toggle('hidden', v !== 'PT');
+      if (priceBox) priceBox.classList.add('hidden');
+      if (chk) chk.checked = false;
+      if (typeof refreshPtSinglePayEligibility === 'function') refreshPtSinglePayEligibility();
+    };
+    sel.addEventListener('change', toggle);
+    toggle();
+  }
+  if (chk && priceBox) {
+    chk.addEventListener('change', () => {
+      priceBox.classList.toggle('hidden', !chk.checked);
+    });
+  }
+  if (manualInput) {
+    manualInput.addEventListener('input', () => {
+      if (typeof refreshPtSinglePayEligibility === 'function') refreshPtSinglePayEligibility();
+    });
+    manualInput.addEventListener('blur', () => {
+      if (typeof refreshPtSinglePayEligibility === 'function') refreshPtSinglePayEligibility();
+    });
+  }
+});
+
+
+function updatePTOptions() {
+  const selects = [
+    document.getElementById('ptCode'),
+    document.getElementById('renewPtCode'),
+    document.getElementById('pendingPtCode')
+  ].filter(Boolean);
+  
+  if (selects.length === 0) return;
+  
+  const ptListSafe = Array.isArray(ptList) ? ptList : [];
+  
+  selects.forEach(select => {
+    const current = select.value;
+    select.innerHTML = '';
+    select.add(new Option('-- Chọn HLV --', ''));
+    
+    ptListSafe.forEach(pt => {
+      let code = '';
+      let name = '';
+      if (pt && typeof pt === 'object' && !Array.isArray(pt)) {
+        code = pt.code || '';
+        name = pt.name || '';
+      } else if (Array.isArray(pt)) {
+        code = pt[1] || pt[0] || '';
+        name = pt[2] || pt[1] || '';
+      }
+      
+      if (code) {
+        const opt = new Option(`${name} (${code})`, code);
+        select.add(opt);
+      }
+    });
+    
+    if (current && [...select.options].some(o => o.value === current)) {
+      select.value = current;
+    }
+  });
+}
+</script>
